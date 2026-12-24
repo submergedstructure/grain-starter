@@ -17,9 +17,12 @@
             [ai.obney.grain.webserver.interface :as web]
             [clojure.java.io :as io]
             [clojure.set :as set]
+            [clojure.string :as str]
             [config.core :as config]
             [integrant.core :as ig]
             [io.pedestal.http :as http]
+            [io.pedestal.http.route :as route]
+            [io.pedestal.interceptor :as interceptor]
             [nrepl.server :as nrepl]
             [app.status-service.interface]
             [app.ui-agent.interface :as agent]
@@ -73,35 +76,110 @@
     :tenant-ids-fn (constantly #{(:tenant-id context)})}))
 (defmethod ig/halt-key! ::periodic [_ triggers] (periodic/stop-periodic-triggers! triggers))
 
+(def ^:private immutable-asset-cache-control
+  "public, max-age=31536000, immutable")
+
+(def ^:private unversioned-asset-cache-control
+  "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400")
+
+(def ^:private sse-cache-control
+  "no-cache, no-store, no-transform")
+
+(defn- header-value [headers target-name]
+  (let [needle (str/lower-case target-name)]
+    (some (fn [[k v]]
+            (when (= needle (str/lower-case (name k)))
+              v))
+          headers)))
+
+(defn- versioned-asset-path? [uri]
+  (boolean
+   (and (string? uri)
+        (or (re-find #"-[0-9a-f]{12}\.js\z" uri)
+            (re-find #"-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.js\z" uri)))))
+
+(defn- static-asset-request? [ui-asset-root {:keys [request-method uri]}]
+  (and (contains? #{:get :head} request-method)
+       (string? uri)
+       (or (= "/favicon.ico" uri)
+           (and (string? ui-asset-root)
+                (str/starts-with? uri (str ui-asset-root "/"))))))
+
+(defn- sse-response? [headers]
+  (when-let [content-type (header-value headers "content-type")]
+    (str/starts-with? (str/lower-case (str content-type)) "text/event-stream")))
+
+(defn- apply-edge-headers [ui-asset-root request {:keys [status headers] :as response}]
+  (cond
+    (sse-response? headers)
+    (update response :headers assoc
+            "Cache-Control" sse-cache-control
+            "X-Accel-Buffering" "no")
+
+    (and (= 200 status) (static-asset-request? ui-asset-root request))
+    (update response :headers assoc
+            "Cache-Control" (if (versioned-asset-path? (:uri request))
+                              immutable-asset-cache-control
+                              unversioned-asset-cache-control))
+
+    (nil? (header-value headers "cache-control"))
+    (update response :headers assoc "Cache-Control" "no-store")
+
+    :else response))
+
+(defn- edge-cache-headers [ui-asset-root]
+  (interceptor/interceptor
+   {:name ::edge-cache-headers
+    :leave (fn [{:keys [request response] :as request-context}]
+             (if response
+               (assoc request-context :response (apply-edge-headers ui-asset-root request response))
+               request-context))}))
+
 (defmethod ig/init-key ::http [_ {:keys [context host port ui-asset-root agent-adapter]}]
-  (web/start
-   {::http/host host
-    :http/port port
-    :http/join? false
-    ::http/resource-path "web-api/public"
-    ::http/secure-headers {:content-security-policy-settings
-                           {:default-src "'self'" :object-src "'none'" :base-uri "'self'"
-                            :script-src "'self' 'unsafe-eval' https://challenges.cloudflare.com"
-                            :frame-src "'self' https://challenges.cloudflare.com"
-                            :style-src "'self' 'unsafe-inline'"}}
-    :http/routes
-    (auth-http/with-session
-     context
-     (set/union (auth-http/routes context)
-               (commands/routes context)
-               (queries/routes context)
-               (datastar/routes context {}
-                 {:datastar/shim-opts
-                  {:datastar-url (str ui-asset-root "/datastar-rocket-1.0.5.js")
-                   :head (list [:script {:type "module"
-                                         :src (str ui-asset-root "/starbase-modal-95880e351cf3.js")}]
-                               [:script {:type "module"
-                                         :src (str ui-asset-root "/starbase-details-944a4431231b.js")}]
-                               [:script {:type "module"
-                                         :src (str ui-asset-root "/starbase-toggle-3ac44fbb4e28.js")}]
-                               (agent/page-head (or agent-adapter sdk/adapter) ui-asset-root))}})
-               #{["/actions" :post [(datastar/action-handler context {})] :route-name ::actions]
-                 ["/healthcheck" :get (fn [_] {:status 200 :body "OK"}) :route-name ::health]}))}))
+  (let [routes (set/union
+                (auth-http/with-session
+                 context
+                 (set/union (auth-http/routes context)
+                            (commands/routes context)
+                            (queries/routes context)
+                            (datastar/routes context {}
+                              {:datastar/shim-opts
+                               {:datastar-url (str ui-asset-root "/datastar-rocket-1.0.5.js")
+                                :head (list [:script {:type "module"
+                                                      :src (str ui-asset-root "/starbase-modal-95880e351cf3.js")}]
+                                            [:script {:type "module"
+                                                      :src (str ui-asset-root "/starbase-details-944a4431231b.js")}]
+                                            [:script {:type "module"
+                                                      :src (str ui-asset-root "/starbase-toggle-3ac44fbb4e28.js")}]
+                                            (agent/page-head (or agent-adapter sdk/adapter) ui-asset-root))}})
+                            #{["/actions" :post [(datastar/action-handler context {})] :route-name ::actions]}))
+                #{["/healthcheck" :get
+                   (fn [_]
+                     {:status 200
+                      :headers {"Content-Type" "text/plain; charset=utf-8"
+                                "Cache-Control" "no-store"}
+                      :body "OK"})
+                   :route-name ::health]
+                  ["/healthcheck" :head
+                   (fn [_]
+                     {:status 200
+                      :headers {"Content-Type" "text/plain; charset=utf-8"
+                                "Cache-Control" "no-store"}
+                      :body ""})
+                   :route-name ::health-head]})
+        service-map (-> {::http/host host
+                         ::http/port port
+                         ::http/join? false
+                         ::http/resource-path "web-api/public"
+                         ::http/secure-headers {:content-security-policy-settings
+                                                {:default-src "'self'" :object-src "'none'" :base-uri "'self'"
+                                                 :script-src "'self' 'unsafe-eval' https://challenges.cloudflare.com"
+                                                 :frame-src "'self' https://challenges.cloudflare.com"
+                                                 :style-src "'self' 'unsafe-inline'"}}
+                         ::http/routes (route/expand-routes routes)}
+                        http/default-interceptors
+                        (update ::http/interceptors #(into [(edge-cache-headers ui-asset-root)] %)))]
+    (web/start service-map)))
 (defmethod ig/halt-key! ::http [_ server] (web/stop server))
 
 (defmethod ig/init-key ::nrepl [_ {:keys [port]}]

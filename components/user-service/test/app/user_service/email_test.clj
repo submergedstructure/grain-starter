@@ -11,6 +11,7 @@
             [app.user-service.interface.schemas :as schemas])
   (:import [java.net URI URLDecoder]
            [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]
            [java.util.logging Handler Level LogRecord Logger]))
 
 (defn- with-captured-warnings [logger-name f]
@@ -319,15 +320,27 @@
       (is (= "/auth/sign-in" (.getPath localhost-uri)))
       (is (= "/dashboard?tab=overview" (get (parse-query-map (.getRawQuery localhost-uri)) "return-to"))))))
 
+(defn- expected-asset-path [asset-root filename]
+  (let [base (str asset-root "/" filename)]
+    (if-let [res (io/resource (str "web-api/public/assets/" filename))]
+      (with-open [in (.openStream res)]
+        (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.readAllBytes in))
+              rev (subs (apply str (map #(format "%02x" (bit-and % 0xff)) digest)) 0 12)]
+          (str base "?v=" rev)))
+      base)))
+
 (deftest sign-in-page-google-oauth-double-submit-and-bfcache-restore-guard
   (let [html (users/sign-in-page {:return-to "/"})
         custom-html (users/sign-in-page {:return-to "/" :ui-asset-root "/custom-assets"})
+        expected-script (expected-asset-path "/assets" "auth-sign-in.js")
+        expected-custom-script (expected-asset-path "/custom-assets" "auth-sign-in.js")
         script-resource (io/resource "web-api/public/assets/auth-sign-in.js")]
-    (testing "sign-in-page loads CSP-safe external double-submit guard script for #google-oauth-form"
+    (testing "sign-in-page loads CSP-safe content-hashed external double-submit guard script for #google-oauth-form"
+      (is (re-matches #"/assets/auth-sign-in\.js\?v=[0-9a-f]{12}" expected-script))
       (is (str/includes? html "id=\"google-oauth-form\""))
       (is (str/includes? html "id=\"google-sign-in-btn\""))
-      (is (str/includes? html "src=\"/assets/auth-sign-in.js"))
-      (is (str/includes? custom-html "src=\"/custom-assets/auth-sign-in.js"))
+      (is (str/includes? html (str "src=\"" expected-script "\"")))
+      (is (str/includes? custom-html (str "src=\"" expected-custom-script "\"")))
       (is (not (re-find #"(?i)onsubmit=" html)))
       (is (not (re-find #"(?is)<script(?![^>]*\bsrc=)[^>]*>" html))))
 

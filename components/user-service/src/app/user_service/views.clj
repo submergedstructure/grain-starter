@@ -1,7 +1,9 @@
 (ns app.user-service.views
-  (:require [clojure.string :as str])
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str])
   (:import [java.net URLEncoder]
-           [java.nio.charset StandardCharsets]))
+           [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]))
 
 (defn- escape-html [s]
   (-> (str s)
@@ -16,6 +18,24 @@
 
 (def ^:private brand-name "Grain Starter")
 (def ^:private default-support-email "support@example.com")
+(def ^:private static-asset-resource-prefix "web-api/public/assets/")
+
+(defn- compute-asset-revision [filename]
+  (when-let [res (io/resource (str static-asset-resource-prefix filename))]
+    (with-open [in (.openStream res)]
+      (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.readAllBytes in))]
+        (subs (apply str (map #(format "%02x" (bit-and % 0xff)) digest)) 0 12)))))
+
+(def ^:private asset-revision
+  (memoize compute-asset-revision))
+
+(defn versioned-asset-path
+  "Build a cache-busted asset path with a 12-hex SHA-256 query revision derived from classpath bytes."
+  [asset-root filename]
+  (let [base (str asset-root "/" filename)]
+    (if-let [revision (asset-revision filename)]
+      (str base "?v=" revision)
+      base)))
 
 (defn- resolve-support-email [value]
   (if (and (string? value) (not (str/blank? value)))
@@ -160,7 +180,7 @@
     (page-shell
      {:title (str "Sign in — " brand-name)
       :noindex? true
-      :head-extra (str "<script defer src=\"" (escape-html (str asset-root "/auth-sign-in.js")) "\"></script>"
+      :head-extra (str "<script defer src=\"" (escape-html (versioned-asset-path asset-root "auth-sign-in.js")) "\"></script>"
                        (or (turnstile-head-script turnstile-site-key) ""))
       :description "Sign in or create an account with Google or a 6-digit email code."
       :body

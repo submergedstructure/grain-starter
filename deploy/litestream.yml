@@ -1,0 +1,14 @@
+dbs:
+  - path: /data/events.sqlite
+    replicas:
+      - type: s3
+        bucket: ${BACKUP_S3_BUCKET}
+        path: ${BACKUP_S3_PATH}
+        endpoint: ${BACKUP_S3_ENDPOINT}
+        region: ${BACKUP_S3_REGION}
+        force-path-style: true
+        sync-interval: 10s
+        snapshot-interval: 24h
+        retention: 720h
+        retention-check-interval: 1h
+        validation-interval: 24h

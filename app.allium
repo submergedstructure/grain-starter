@@ -40,6 +40,27 @@ contract GrainApplication {
         -- inbox without cloud credentials. Production supports Resend or AWS
         -- SES (or Stytch built-in OTP delivery) and never selects Mailpit.
 
+    @invariant EdgeCachingAndLiveStreaming
+        -- Static UI assets are served publicly with cacheable HTTP headers
+        -- (long-lived immutable caching for versioned or content-hashed .js
+        -- bundles, and short browser plus edge stale-while-revalidate caching
+        -- for unversioned static assets) without emitting session cookies so
+        -- shared edge caches can serve them safely across Users. Rendered HTML
+        -- pages reference application-owned UI scripts (such as auth-sign-in.js)
+        -- with a content-derived cache-busting query revision (?v=<12-hex-sha256>)
+        -- computed from each served classpath asset's bytes. Live Datastar SSE
+        -- streams emit Cache-Control: no-cache, no-store, no-transform and
+        -- X-Accel-Buffering: no so reverse proxies and CDNs do not buffer or
+        -- transform live updates. Dynamic HTML responses and health probes
+        -- default to Cache-Control: no-store.
+
+    @invariant DurableBackupReadiness
+        -- Online WAL-safe snapshots of the persistent SQLite event store can
+        -- be captured while running, verified for SHA-256 and SQLite integrity,
+        -- and restored cleanly into a fresh storage directory so restarting
+        -- against the restored store preserves committed Accounts and event
+        -- history while rebuilding disposable projection state.
+
     @invariant Stop
         -- Stopping releases the HTTP listener, scheduled work, cache and
         -- event store. A failed start releases resources already acquired.

@@ -1,0 +1,55 @@
+app = "my-grain-app"
+primary_region = "fra"
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  strategy = "immediate"
+
+[env]
+  ENV = "production"
+  WEBSERVER__HTTP_HOST = "0.0.0.0"
+  WEBSERVER__HTTP_PORT = "8080"
+  EVENT_STORE_CONN__TYPE = "sqlite"
+  EVENT_STORE_CONN__DATABASE_FILE = "/data/events.sqlite"
+  CACHE_MAP_SIZE_MB = "256"
+  BACKUP_MODE = "litestream"
+  BACKUP_S3_PATH = "my-grain-app/events.sqlite"
+  BACKUP_S3_REGION = "auto"
+  STYTCH__BASE_URL = "https://api.stytch.com"
+  EMAIL__FROM = "My App <auth@example.com>"
+  EMAIL__REPLY_TO = "support@example.com"
+  RESEND__BASE_URL = "https://api.resend.com"
+
+[mounts]
+  source = "app_data"
+  destination = "/data"
+  initial_size = "3gb"
+  snapshot_retention = 14
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 500
+    soft_limit = 400
+
+  [[http_service.checks]]
+    grace_period = "60s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/healthcheck"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"

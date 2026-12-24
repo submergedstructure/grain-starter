@@ -17,5 +17,9 @@
  :aliases {:run {:main-opts ["-m" "app.web-api.core"]
                  :jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
                             "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]}
+           :build {:deps {io.github.clojure/tools.build
+                          {:git/tag "v0.10.14"
+                           :git/sha "1176afd38dc39cb1880bd990d85718d4a61e194d"}}
+                   :ns-default build}
            :test {:extra-paths ["test"]
                   :extra-deps {com.microsoft.playwright/playwright {:mvn/version "1.65.1"}}}}}
