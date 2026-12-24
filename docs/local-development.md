@@ -1,21 +1,39 @@
 # Run Grain Starter locally
 
-You'll need Git, a JDK (21 recommended), the Clojure CLI, and Docker Compose for the local inbox. From the repository root, start Mailpit and the application. The command below also opens a loopback nREPL for provisioning a test account.
+You'll need Git, a JDK (21 recommended), and the Clojure CLI. Docker Compose is optional and only needed if you want to inspect rendered HTML OTP emails in a local Mailpit inbox.
+
+## Zero-Docker quick start (default)
+
+From the repository root, start the application with no environment variables:
 
 ```sh
-docker compose up -d mailpit
+(cd projects/app && clojure -M:run)
+```
+
+To also open a loopback nREPL server for interactive development:
+
+```sh
 (cd projects/app && NREPL_PORT=7888 clojure -M:run)
 ```
 
-In a second terminal, once the app is listening, `curl -fsS http://127.0.0.1:8080/healthcheck` returns `OK`. SQLite stores events in `projects/app/storage/events.sqlite` with this launch command.
+In a second terminal, once the app is listening, `curl -fsS http://127.0.0.1:8080/healthcheck` returns `OK`. SQLite stores committed events in `projects/app/storage/events.sqlite`, and disposable LMDB read models are rebuilt automatically in a temporary directory on startup.
 
-## Try magic-link sign-in
+## Try self-serve sign-in locally
 
-Connect your nREPL client to `127.0.0.1:7888` and provision an address in the running app.
+In `dev` mode with default settings, `auth-provider-local` runs completely in-memory with zero Docker containers or cloud credentials:
 
-```clojure
-(require '[ai.obney.grain.code-agent-tools.interface :as tools])
-(tools/invoke-command! {:command/name :user/provision :email-address "you@example.org"})
+1. Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) and follow **Sign in** to [http://127.0.0.1:8080/auth/sign-in](http://127.0.0.1:8080/auth/sign-in).
+2. **Email 6-digit OTP:** Enter any non-disposable email address and click **Send 6-digit code**. Development mode displays the generated 6-digit code directly in a banner on the verification screen; enter it to create your account and sign in.
+3. **Simulated Google OAuth (PKCE):** Click **Continue with Google** to open the dev-only local simulator (`/auth/oauth/google/local`), enter any verified email address, and complete the PKCE callback. Signing in with Google or Email OTP using the same email address opens the exact same account.
+4. **Account management & deletion:** Visit [http://127.0.0.1:8080/account](http://127.0.0.1:8080/account) to sign out across all sessions or test confirmed permanent account deletion (and clean re-signup with the same email).
+
+## Optional: inspect rendered OTP emails in Mailpit
+
+To preview the rendered HTML and plain-text 6-digit OTP emails in a local inbox, start Mailpit with Docker Compose and enable the `mailpit` email provider:
+
+```sh
+docker compose up -d mailpit
+(cd projects/app && EMAIL__PROVIDER=mailpit clojure -M:run)
 ```
 
-Request a link on the [sign-in page](http://127.0.0.1:8080/auth/sign-in), then open it in the [Mailpit inbox](http://127.0.0.1:8025). Local delivery requires no AWS credentials. To stop, press Ctrl-C in the app terminal and run `docker compose down` to remove the inbox and its messages.
+Request a 6-digit code on [http://127.0.0.1:8080/auth/sign-in](http://127.0.0.1:8080/auth/sign-in), then open the [Mailpit inbox](http://127.0.0.1:8025) to inspect the delivered HTML and plain-text email. Local delivery requires no cloud credentials. To stop, press Ctrl-C in the app terminal and run `docker compose down` to remove the Mailpit container and its messages.
