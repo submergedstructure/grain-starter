@@ -1,0 +1,227 @@
+---
+name: clear-grain-issues
+description: >-
+  Orchestrate clearing open grain:feature GitHub issues in the current
+  repository in dependency order using parallel isolated git worktrees and
+  fresh-context staged subagents (spec/topology, test propagation,
+  implementation, independent validation/witness, and sequential merge/post-merge
+  verification), while recording and releasing task ownership on GitHub, pushing
+  verified merges and closing issues from the orchestrator, and optionally
+  synchronizing a public roadmap only when app.allium defines one.
+---
+
+# Clear Grain Issues (Staged Subagent Orchestrator)
+
+Clear open `grain:feature` issues in the current repository (`<owner>/<repo>`) in dependency order — running unblocked issues in **parallel** across isolated git worktrees, splitting each issue's lifecycle into **five fresh-context subagent stages** (four per-issue worktree stages plus a sequential `merge-verify` subagent on `main`) to eliminate context rot, tracking active **task ownership directly on GitHub issues**, and keeping the **orchestrator** solely responsible for scheduling, FIFO merge-queue locking, HITL routing, pushing verified merges to `origin/main`, and closing issues.
+
+## Architecture & Role Split
+
+```
+Orchestrator (root checkout on `main`, thin context)
+  │
+  ├── Auto-detects `<owner>/<repo>` & scans `grain:feature` frontier (native GH deps)
+  ├── Claims each issue on GitHub with active `task_id` + stage (`gh_ownership.bb`)
+  ├── Runs independent unblocked issues IN PARALLEL (isolated git worktree per issue)
+  │     │
+  │     │  Per-issue fresh-context subagent pipeline (each reports back when done):
+  │     ├── Stage 1: `spec-topology`     (worktree creation, Allium + Event Model)
+  │     ├── Stage 2: `propagate-tests`   (Polylith tests, red-before-green, SHA-256 hashes)
+  │     ├── Stage 3: `implement`         (`grain-service`, `reconsider-base-change` if needed)
+  │     └── Stage 4: `validate-witness`  (read-only `weed`, `event-model-weed`, `witness`, tests)
+  │
+  ├── Mediates HITL gates for paused issues while other issues keep running
+  ├── Sequential Integration on `main` (FIFO queue — ONE Stage 5 subagent at a time):
+  │     ├── Stage 5: `merge-verify` subagent (commit worktree → merge into `main` → resolve conflicts → full post-merge verification & `poly test :all`)
+  │     ├── Optional `post-merge-witness` subagent (read-only on `main` if Stage 5 resolved a nontrivial conflict)
+  │     └── Orchestrator publish: `git push origin main` → release claim & close → start next queued Stage 5 & dispatch newly unblocked issues
+  └── Optional Post-Clear Roadmap Sync (ONLY if `app.allium` defines a public roadmap contract)
+```
+
+## Hard Boundaries
+
+- **Keep the orchestrator thin:** Hold only the issue queue table, FIFO merge queue, active `task_id` / worktree coordinates, and compact JSON stage handoffs. Do **not** read service implementation files, run feature implementation, run `git merge` / conflict resolution, or run test/lint suites (`clojure -M:poly test`, `./scripts/lint.sh`, etc.) inline in the orchestrator context.
+- **One fresh subagent per stage (anti-context-rot):** Never run multiple stages in a single worker context, and never reuse an old stage subagent for a new stage, merge, or review. Every stage (Stages 1–5) and every repair retry launches a **new** fresh-context subagent reading shared state from disk (`<ORCH_DIR>/stage-*.json` and the repo/worktree files).
+- **Single-writer lock on `main`:** Run at most **one** Stage 5 (`merge-verify`) subagent (or `post-merge-witness` subagent) against the root checkout (`main`) at a time. Other issues reaching Stage 4 `PASS` wait in the orchestrator's FIFO merge queue (`merge-queued`) while Stages 1–4 for other issues keep running concurrently in their isolated worktrees.
+- **Event-driven waiting — NO polling loops:** Launch subagents asynchronously using your agent harness's subagent mechanism and wait for completion notifications rather than polling in a loop or running shell `sleep`.
+- **Git & GitHub authority split:**
+  - **Stages 1–4 subagents** never run `git commit`, `git merge`, `git rebase`, `git push`, modify GitHub ownership markers, or close issues.
+  - **Stage 5 (`merge-verify`) subagent** is the sole subagent permitted to commit the worktree branch, sync & merge into local `main`, resolve conflicts, and run post-merge verification/tests (or safely abort/reset unpushed local `main` back to `<MAIN_BASE_SHA>` on failure). It must **never** run `git push`, `--no-verify`, or any GitHub mutation (`gh issue edit/comment/close`).
+  - **Orchestrator** exclusively owns remote publishing (`git push origin main`), GitHub ownership markers (`gh_ownership.bb`), and issue closure.
+- **Actionable queue guard:** Auto-detect `<owner>/<repo>` dynamically from the current repository (never write to an upstream template/parent repo such as `ObneyAI/grain-starter`). Clear open `grain:feature` issues only (strictly ignore `wayfinder:*` issues unless the user explicitly names specific issue numbers). Rely on native GitHub `issue_dependencies_summary.blocked_by == 0` as the dependency source of truth.
+- **Never push red `main` and never self-approve HITL gates:** Every merged issue must pass full post-merge verification (`clojure -M:poly test :all` + Allium + lints + `poly check` + `clj-kondo`) in Stage 5 (plus an independent read-only `post-merge-witness` if a nontrivial conflict was resolved) before the orchestrator runs `git push origin main`. Never bypass `reconsider-base-change` (`--no-verify` or self-written receipts) or `decide-new-or-existing-service`.
+
+## References & Tooling to Load
+
+Read these references before dispatching the first task:
+
+- [references/github-ownership.md](./references/github-ownership.md) — dynamic `<owner>/<repo>` guard, `<!-- grain-orchestrator:claim {...} -->` ownership format, `gh_ownership.bb` CLI commands, closure flow, and stale-claim handling.
+- [references/stage-prompts.md](./references/stage-prompts.md) — exact prompt templates, `$ORCH_DIR` worktree-local handoff storage (`git rev-parse --git-path grain-orch`), JSON handoff schemas for Stages 1–5 (plus optional Post-Merge Witness and optional Post-Clear Roadmap Sync variant).
+- [../grill-me-with-docs/references/roadmap-updates.md](../grill-me-with-docs/references/roadmap-updates.md) — opt-in public roadmap rules (activated **only** when `app.allium` defines a public roadmap contract).
+- [scripts/gh_ownership.bb](./scripts/gh_ownership.bb) — Babashka CLI for `frontier`, `inspect`, `claim`, `handoff`, `release`, and `self-test` using standard `gh` CLI (with optional `gh-axi` drop-in support).
+
+## Subagent Dispatch Mechanics (Harness-Neutral)
+
+Use your agent runtime's native subagent and isolated-worktree primitives to map each stage cleanly:
+
+1. **Stage 1 (`spec-topology`) — creates the issue's isolated git worktree:**
+   - Launch a **fresh-context subagent** in an **isolated git worktree** branched cleanly from the orchestrator's current `main` HEAD (role: spec/design).
+   - Capture the subagent's unique task/session ID (`task_id`) and immediately claim issue `#<N>` on GitHub via `gh_ownership.bb claim`.
+2. **Stages 2, 3, 4 (and repair retries) — fresh context in the SAME issue worktree:**
+   - Launch a **new fresh-context subagent** pointed explicitly at Stage 1's `<WORKTREE_PATH>`, `<BRANCH>`, `<BASE_SHA>`, and `<ORCH_DIR>` (role: test for Stage 2, implementation for Stage 3, read-only review/witness for Stage 4).
+   - Immediately transition GitHub ownership from the previous `task_id` to the new `task_id` and stage via `gh_ownership.bb handoff`.
+3. **Stage 5 (`merge-verify`) & optional Post-Merge Witness — fresh context on `main` (ONE active at a time):**
+   - When the `main` merge slot is free, launch a **new fresh-context subagent** operating on `<ROOT_PATH>` (`main`) and `<WORKTREE_PATH>` using the Stage 5 template in [references/stage-prompts.md](./references/stage-prompts.md).
+   - Immediately transition GitHub ownership to `<stage5-taskId>` with `--stage "merge-verify"`.
+   - If Stage 5 returns `nontrivial_conflict == true`, launch a fresh read-only **Post-Merge Witness** subagent on `<ROOT_PATH>` and hand off ownership to `--stage "post-merge-witness"` before pushing.
+4. **Cancellation & cleanup:**
+   - If a running stage subagent must be aborted, cancel it via your harness's task-cancellation primitive and release GitHub ownership with an audit comment.
+5. **Wait reactively:** After dispatching all parallel subagents ready in the current turn, report concise status to the user and wait for subagent completion notifications.
+
+---
+
+## Orchestrator Procedure
+
+### Step 0: Preflight on `main`
+
+Before scanning or launching work:
+1. Verify you are in the project root checkout on a clean `main` branch synced with origin:
+   ```sh
+   git status --short
+   git fetch origin && git checkout main && git pull --ff-only origin main
+   ```
+   If the root checkout has unexpected uncommitted edits, stop and ask the user before proceeding.
+2. Confirm `bb` and `gh` (or `gh-axi` if configured via `GRAIN_GH_CLI=gh-axi`) are available and confirm the auto-detected repository:
+   ```sh
+   REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+   echo "Target repo: $REPO"
+   ```
+3. Determine scope:
+   - Default: all open `grain:feature` issues in `$REPO`.
+   - If the user passed specific issue numbers or a concurrency cap (default: up to **4** issues in parallel), honour those bounds.
+
+### Step 1: Scan Frontier & Launch Parallel Unblocked Issues
+
+1. Query the live queue:
+   ```sh
+   bb .agents/skills/clear-grain-issues/scripts/gh_ownership.bb frontier
+   ```
+2. Inspect the result:
+   - **`claimed` issues not owned by this run:** Check if stale per [references/github-ownership.md](./references/github-ownership.md); skip active claims from other runs.
+   - **`unblocked_unclaimed` issues:** Up to the active concurrency cap, launch **Stage 1 (`spec-topology`)** in parallel (each in its own isolated git worktree) for every unblocked, unclaimed issue.
+   - Immediately write each issue's `task_id` to GitHub:
+     ```sh
+     bb .agents/skills/clear-grain-issues/scripts/gh_ownership.bb claim <N> \
+       --task-id "<stage1-taskId>" \
+       --stage "spec-topology" \
+       --branch "pending" \
+       --orchestrator "<this-session-id>"
+     ```
+3. Present a crisp status table to the user showing active issues, blocked issues, and any externally claimed issues skipped, then wait for subagent completions.
+
+### Step 2: React to Subagent Completions
+
+Whenever one or more subagents complete, read each subagent's final JSON result and advance each issue independently:
+
+#### On Stage 1 (`spec-topology`) completion
+- **`status == "completed"`:**
+  - Record `worktree_path`, `branch`, `base_sha`, `orch_dir`.
+  - Launch **Stage 2 (`propagate-tests`)** in a fresh-context subagent pointing at `worktree_path`.
+  - Call `gh_ownership.bb handoff <N> --from-task <stage1-taskId> --to-task <stage2-taskId> --stage propagate-tests --branch <branch>`.
+- **`status == "needs_hitl"`:**
+  - Update GitHub ownership to `--to-task "orchestrator:<this-id>" --stage "hitl-paused" --branch <branch>`.
+  - Surface the exact numbered questions (with `➡️` recommendations) to the user for issue `#<N>` while all other parallel issues keep progressing.
+  - When the user replies with answers, launch a fresh Stage 1 subagent scoped to `<worktree_path>` injecting the user's answers and handing off ownership to the new `task_id`.
+
+#### On Stage 2 (`propagate-tests`) completion
+- **`status == "completed"`:**
+  - Confirm `test_files` hashes and `red_before_green` evidence are populated.
+  - Launch **Stage 3 (`implement`)** in a fresh-context subagent pointing at `worktree_path`.
+  - Call `gh_ownership.bb handoff <N> --from-task <stage2-taskId> --to-task <stage3-taskId> --stage implement --branch <branch>`.
+- **`status == "spec_revision_needed"`:**
+  - Route back to a fresh **Stage 1 (`spec-topology`)** subagent (scoped to `<worktree_path>`) with the exact gap/ambiguity (counts toward the issue's 2-cycle repair cap).
+
+#### On Stage 3 (`implement`) completion
+- **`status == "completed"`:**
+  - Launch **Stage 4 (`validate-witness`)** in a fresh-context read-only subagent pointing at `worktree_path`.
+  - Call `gh_ownership.bb handoff <N> --from-task <stage3-taskId> --to-task <stage4-taskId> --stage validate-witness --branch <branch>`.
+- **`status == "needs_hitl"` (e.g., `reconsider-base-change`):**
+  - Update GitHub ownership to `--to-task "orchestrator:<this-id>" --stage "hitl-paused" --branch <branch>`.
+  - Present the exact `reconsider-base-change` proposal to the user: affected `bases/` paths, review `fingerprint`, rationale, and concrete `git diff --cached -- bases/` — explicitly noting the pre-commit lint requires human approval.
+  - Once the user explicitly approves, record the receipt in the worktree:
+    ```sh
+    bb scripts/lint_base_changes.bb approve <FINGERPRINT> "<Human reviewer>" "<Approved rationale>" "<WORKTREE_PATH>"
+    bb scripts/lint_base_changes.bb check "<WORKTREE_PATH>"
+    ```
+    Then immediately launch **Stage 4 (`validate-witness`)** and hand off ownership to `<stage4-taskId>`.
+- **`status == "spec_revision_needed"`:**
+  - Route back to Stage 1 (`spec-topology`, scoped to `<worktree_path>`) → Stage 2 → Stage 3 → Stage 4 (counts toward repair cap).
+
+#### On Stage 4 (`validate-witness`) completion
+- **`verdict == "PASS"`:**
+  - Enqueue issue `#<N>` onto the orchestrator's FIFO **merge queue** for **Step 3: Stage 5 (`merge-verify` subagent) + Publish & Close**.
+  - **If the `main` merge slot is free:** Immediately launch **Stage 5 (`merge-verify`)** in a fresh-context subagent (per Step 3) and hand off ownership with `--stage "merge-verify"`.
+  - **If another issue currently holds the `main` merge slot:** Keep `#<N>` in the FIFO merge queue and hand off ownership to `orchestrator:<this-id>` with `--stage "merge-queued"`, while continuing Stages 1–4 for all other parallel issues.
+- **`verdict == "NEEDS_HITL"`:**
+  - Pause issue `#<N>` (`hitl-paused`), surface the exact missing approval/question to the user, and keep other parallel issues moving.
+- **`verdict == "FAIL"` or `"INCONCLUSIVE"`:**
+  - Increment issue `#<N>`'s `repair_cycles` counter.
+  - **If `repair_cycles > 2` (safety cap reached):** Release GitHub ownership with an audit comment summarizing the unresolved Stage 4 violations and the worktree branch, report the stalled issue clearly to the user, and continue clearing all other independent issues.
+  - **Otherwise (`repair_cycles <= 2`), route deterministically by Stage 4's `violations[].routing`:**
+    - Any `spec_bug` / `topology_drift` (`stage_1_spec_topology`): launch fresh Stage 1 (scoped to `<worktree_path>`) → Stage 2 → Stage 3 → Stage 4.
+    - Any `tampered_test` / `uncovered_obligation` (`stage_2_propagate_tests`): revert tampered test files to `<BASE_SHA>` (or delete newly created tampered files), then launch fresh Stage 2 → Stage 3 → Stage 4.
+    - Only `code_bug` / `scope_gap` / `lint_failure` (`stage_3_implement`): launch fresh Stage 3 (scoped to `<worktree_path>`) with the exact Stage 4 violations → fresh Stage 4 (`validate-witness`).
+  - Always call `gh_ownership.bb handoff` with the new repair subagent's `task_id`.
+
+### Step 3: Stage 5 — Sequential Merge & Post-Merge Verification (Subagent) + Publish & Close (Orchestrator)
+
+Run **at most one** Stage 5 (`merge-verify`) subagent on the root checkout (`main`) at a time, draining the FIFO merge queue one issue `#<N>` at a time while Stages 1–4 continue in parallel in other worktrees:
+
+1. **Dispatch Stage 5 (`merge-verify`) subagent (when the `main` merge slot opens):**
+   - Capture the root checkout coordinates:
+     ```sh
+     ROOT_PATH="$(git rev-parse --show-toplevel)"
+     MAIN_BASE_SHA="$(git rev-parse HEAD)"
+     ```
+   - Launch a fresh **Stage 5 (`merge-verify`)** subagent asynchronously using the Stage 5 template in [references/stage-prompts.md](./references/stage-prompts.md).
+   - Hand off GitHub ownership to `<stage5-taskId>` with `--stage "merge-verify"`.
+2. **React to Stage 5 (`merge-verify`) completion:**
+   - **`status == "completed"`:**
+     - Confirm `<ORCH_DIR>/stage-5-merge.json` reports all six verification checks green (`poly_test_all.exit_code == 0`) and `git rev-parse HEAD` in `<ROOT_PATH>` matches `merge_sha`.
+     - **If `nontrivial_conflict == true`:** Keep the `main` merge slot locked (do **NOT** push yet). Launch a fresh read-only **Post-Merge Witness** subagent on `<ROOT_PATH>` and hand off ownership to `--stage "post-merge-witness"`. Proceed to Publish & Close only on `verdict == "PASS"`; on `FAIL`/`INCONCLUSIVE`, reset unpushed local `main` (`git reset --hard "<MAIN_BASE_SHA>"`), unlock the merge slot, and route/escalate.
+     - **If `nontrivial_conflict == false`:** Proceed immediately to sub-step 3 (**Publish & Close**).
+   - **`status == "needs_hitl"` (e.g., `reconsider-base-change` required):**
+     - Hand off ownership to `orchestrator:<this-id>` with `--stage "hitl-paused"`.
+     - Present the exact `base_change_proposal` (`paths`, `fingerprint`, `rationale`, `diff_summary`, and target checkout) to the user — never bypass with `--no-verify`.
+     - Once approved, record the receipt with `bb scripts/lint_base_changes.bb approve ...` and launch a fresh Stage 5 subagent to complete the merge and post-merge verification.
+   - **`status == "failed"`:**
+     - Verify root `main` is clean at `<MAIN_BASE_SHA>`, unlock the `main` merge slot, increment `repair_cycles`, and either release with an audit comment (`repair_cycles > 2`) or route deterministically by `failure.recommended_routing`.
+3. **Publish, release, close & dispatch next work (Orchestrator Only, after green Stage 5 + any Post-Merge Witness `PASS`):**
+   - Push verified `main` to origin:
+     ```sh
+     git push origin main
+     ```
+   - Strip the ownership marker cleanly:
+     ```sh
+     bb .agents/skills/clear-grain-issues/scripts/gh_ownership.bb release <N> \
+       --expected-task-id "<last-taskId>"
+     ```
+   - Verify issue `#<N>` closed automatically; if still open, comment with the pushed commit SHA + Stage 5 verification summary and close:
+     ```sh
+     gh issue close <N> -R "$REPO" --reason completed
+     ```
+   - **Unlock the `main` merge slot & advance immediately:**
+     - Dequeue and launch Stage 5 for the next `merge-queued` issue if one is waiting.
+     - Re-run `gh_ownership.bb frontier` and launch Stage 1 in parallel for any newly `unblocked_unclaimed` `grain:feature` issues up to the concurrency cap.
+
+### Step 4: Optional Post-Clear Public Roadmap Sync
+
+Check `app.allium` on the freshly pushed `main` per [roadmap-updates.md](../grill-me-with-docs/references/roadmap-updates.md):
+
+- **If `app.allium` does NOT define a public roadmap contract:** skip Step 4 cleanly and proceed directly to Step 5.
+- **If `app.allium` DOES define a public roadmap contract** and at least one issue merged during this run: compare the roadmap contract in `app.allium` against the issues shipped during this run and remaining open `grain:feature` / `wayfinder:future` issues. If the public roadmap is already accurate, skip to Step 5; otherwise run the 5-stage **Post-Clear Roadmap Sync Variant** in [references/stage-prompts.md](./references/stage-prompts.md) and push `origin/main` once Stage 5 is green.
+
+### Step 5: Clean Completion
+
+Stop once zero `unblocked_unclaimed` issues remain, zero active subagent tasks remain, and optional Step 4 is complete or skipped:
+- Verify no stale claims from this orchestrator remain on any open issue.
+- Present a concise final summary table listing merged & closed issues (linked title, `origin/main` commit SHA, `clojure -M:poly test :all` result), any paused issues (branch name and exact next action), and any remaining `grain:feature` issues blocked on non-`grain:feature` open issues.
