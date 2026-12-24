@@ -1,0 +1,4 @@
+{:paths ["src"]
+ :deps {poly/email {:local/root "../email"}
+        org.clojure/data.json {:mvn/version "2.5.2"}}
+ :aliases {:test {:extra-paths ["test"]}}}

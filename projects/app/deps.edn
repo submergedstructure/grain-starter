@@ -1,9 +1,15 @@
 {:paths []
- :deps {poly/email {:local/root "../../components/email"}
+ :deps {poly/auth-provider {:local/root "../../components/auth-provider"}
+        poly/auth-provider-local {:local/root "../../components/auth-provider-local"}
+        poly/auth-provider-stytch {:local/root "../../components/auth-provider-stytch"}
+        poly/email {:local/root "../../components/email"}
         poly/email-mailpit {:local/root "../../components/email-mailpit"}
+        poly/email-resend {:local/root "../../components/email-resend"}
         poly/email-ses {:local/root "../../components/email-ses"}
         poly/jwt {:local/root "../../components/jwt"}
         poly/status-service {:local/root "../../components/status-service"}
+        poly/turnstile {:local/root "../../components/turnstile"}
+        poly/turnstile-cloudflare {:local/root "../../components/turnstile-cloudflare"}
         poly/ui-agent {:local/root "../../components/ui-agent"}
         poly/ui-agent-sdk {:local/root "../../components/ui-agent-sdk"}
         poly/user-service {:local/root "../../components/user-service"}

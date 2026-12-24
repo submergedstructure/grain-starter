@@ -24,6 +24,7 @@
             [app.status-service.interface]
             [app.ui-agent.interface :as agent]
             [app.ui-agent-sdk.interface :as sdk]
+            [app.user-service.interface :as users]
             [app.web-api.auth-config :as auth-config]
             [app.web-api.auth-http :as auth-http])
   (:import [java.nio.file Files]
@@ -80,7 +81,9 @@
     ::http/resource-path "web-api/public"
     ::http/secure-headers {:content-security-policy-settings
                            {:default-src "'self'" :object-src "'none'" :base-uri "'self'"
-                            :script-src "'self' 'unsafe-eval'" :style-src "'self' 'unsafe-inline'"}}
+                            :script-src "'self' 'unsafe-eval' https://challenges.cloudflare.com"
+                            :frame-src "'self' https://challenges.cloudflare.com"
+                            :style-src "'self' 'unsafe-inline'"}}
     :http/routes
     (auth-http/with-session
      context
@@ -126,8 +129,9 @@
              ::tailer {:event-store (ig/ref ::event-store) :event-pubsub (ig/ref ::pubsub)}
              ::context (merge (auth-config/settings settings)
                               {:tenant-id tenant-id :event-store (ig/ref ::event-store)
-                        :cache (ig/ref ::cache) :event-pubsub (ig/ref ::pubsub)
-                        :event-tailer (ig/ref ::tailer)})
+                               :cache (ig/ref ::cache) :event-pubsub (ig/ref ::pubsub)
+                               :event-tailer (ig/ref ::tailer)
+                               :auth/signup-limiter (users/new-signup-limiter)})
              ::control-plane {:context (ig/ref ::context)}
              ::periodic {:context (ig/ref ::context)}
              ::http {:port (:webserver/http-port settings)

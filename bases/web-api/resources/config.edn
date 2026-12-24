@@ -1,11 +1,22 @@
 {:env "dev"
  :auth/public-origin "http://127.0.0.1:8080"
  :auth/signing-secret nil
+ :auth/provider nil
+ :stytch/project-id nil
+ :stytch/secret nil
+ :stytch/public-token nil
+ :stytch/base-url "https://api.stytch.com"
  :email/provider nil
+ :email/from "Grain Starter <auth@example.com>"
+ :email/reply-to "support@example.com"
  :email/mailpit-url "http://127.0.0.1:8025"
- :email/mailpit-from "sign-in@app.test"
- :email/from nil
  :email/region nil
+ :resend/api-key nil
+ :resend/base-url "https://api.resend.com"
+ :turnstile/provider nil
+ :turnstile/site-key nil
+ :turnstile/secret-key nil
+ :turnstile/verify-url "https://challenges.cloudflare.com/turnstile/v0/siteverify"
  :ui/asset-root "/assets"
  :webserver/http-host "127.0.0.1"
  :webserver/http-port 8080

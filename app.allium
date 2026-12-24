@@ -24,10 +24,21 @@ contract GrainApplication {
         -- and authorized handlers as people. Refreshing the view preserves live state.
         -- Browsers without WebMCP retain the ordinary UI and do not load the SDK.
 
+    @invariant LocalDevelopmentAuthentication
+        -- In development, a User can sign in locally without Docker or cloud
+        -- credentials via credential-free Email 6-digit OTP (with the code
+        -- visible in the UI) or simulated Google OAuth, and Cloudflare
+        -- Turnstile verification stays unconfigured by default (or replaceable
+        -- via a deterministic test verifier) so local development and automated
+        -- test suites run smoothly without external network calls. Production
+        -- strictly requires Stytch Consumer Auth and never permits the local
+        -- development provider.
+
     @invariant LocalDevelopmentEmail
-        -- In development, a provisioned account can receive and redeem its sign-in
-        -- link through the local Mailpit inbox without cloud credentials. Production
-        -- never selects the development inbox.
+        -- In development, opting into EMAIL__PROVIDER=mailpit delivers rendered
+        -- HTML and plain-text 6-digit OTP emails through the local Mailpit
+        -- inbox without cloud credentials. Production supports Resend or AWS
+        -- SES (or Stytch built-in OTP delivery) and never selects Mailpit.
 
     @invariant Stop
         -- Stopping releases the HTTP listener, scheduled work, cache and
@@ -42,85 +53,347 @@ contract StatusProbe {
         -- a projection, contacting an external service or writing an event.
 }
 
--- Magic-link authentication
+-- Self-serve authentication and accounts
 
 contract AccountEmailAddress {
     @invariant ValidMailbox
-        -- Provisioning and sign-in accept a single WHATWG HTML email address of at most
-        -- 254 characters after trimming surrounding whitespace. Accounts use the
-        -- lowercase address as their lookup key. An invalid address cannot create
-        -- an account or receive a sign-in link.
+        -- Sign-in accepts a single WHATWG HTML email address of at most 254
+        -- characters after trimming surrounding whitespace. Accounts use the
+        -- lowercase verified address as their lookup key across Google OAuth and
+        -- Email 6-digit OTP. An invalid address cannot create an Account or
+        -- request an Email 6-digit OTP.
+}
+
+contract SelfServeAuthentication {
+    @invariant SelfServeUnifiedIdentity
+        -- First-time Users automatically receive an Account on their first
+        -- Google OAuth or Email 6-digit OTP sign-in without Operator provisioning.
+        -- Signing in with Google OAuth or Email 6-digit OTP using the same
+        -- verified lowercase email address always accesses the exact same Account
+        -- without creating duplicate Accounts.
+
+    @invariant RollingLongLivedSessions
+        -- Authenticated sessions remain valid for config.session_ttl_days days
+        -- and refresh on authenticated activity after
+        -- config.session_refresh_interval_hours hours. Explicit sign-out
+        -- (POST /auth/logout) increments session_version, clears the browser
+        -- session cookie and any pending OAuth or Email OTP sign-in cookies,
+        -- immediately revokes all earlier sessions for that Account, and
+        -- redirects 303 to /auth/sign-in?notice=signed-out using a closed-set
+        -- notice parameter (never reflecting arbitrary text from URL
+        -- parameters) so the sign-in page displays "You have been signed out."
+        -- in its notice banner and a subsequent Google OAuth or Email 6-digit
+        -- OTP sign-in starts with clean state and succeeds without stale-cookie
+        -- interference.
+
+    @invariant SafeReturnNavigation
+        -- Sign-in accepts an optional same-origin relative return path (rejecting
+        -- external origins, protocol-relative URLs, control characters, and
+        -- /auth/* endpoints) and redirects the User back to their originating
+        -- page on completion, defaulting to /.
+
+    @invariant OAuthAndOtpSafety
+        -- Google OAuth sign-in binds PKCE (code_challenge/code_verifier) to a
+        -- signed HttpOnly SameSite=Lax browser cookie on the canonical
+        -- application origin to prevent code interception and session fixation
+        -- without maintaining an unused application-level OAuth state parameter
+        -- (matching Stytch Consumer Auth, which manages its own OAuth state
+        -- internally), and passes provider_prompt=select_account on Google
+        -- OAuth start so Users are offered an account chooser for immediate
+        -- account switching after sign-out. GET and HEAD /auth/sign-in are both
+        -- supported cleanly (HEAD returning matching status, redirect, and
+        -- cache-control headers without a response body). Starting sign-in or
+        -- Google OAuth from a non-canonical hostname redirects to the canonical
+        -- origin first so the callback always receives the PKCE cookie, and
+        -- the Google sign-in control prevents duplicate in-flight submissions
+        -- from overwriting the active PKCE verifier. Revisiting or reloading a
+        -- consumed Google OAuth callback URL while already signed in redirects
+        -- cleanly to the User's destination instead of failing. Failed Google
+        -- OAuth callbacks clear any pending OAuth PKCE cookie and redirect
+        -- cleanly to the sign-in page with a closed-set error state (preserving
+        -- any safe return path and never reflecting arbitrary error text from
+        -- URL parameters). Email 6-digit OTP codes expire after
+        -- config.otp_expiration_minutes minutes, enforce resend throttling of
+        -- config.otp_resend_cooldown_seconds seconds, and reject invalid or
+        -- expired codes with clear feedback without creating a session. When a
+        -- custom transactional EmailSender (Resend, AWS SES, or local Mailpit)
+        -- is configured alongside Stytch Consumer Auth, 6-digit Email OTP
+        -- emails are generated with cryptographically random 6-digit codes,
+        -- stored only as salted digests with single-use consumption, bounded
+        -- verification attempts, and server-side per-email send throttling,
+        -- and delivered directly from the configured sender address via the
+        -- replaceable foundation EmailSender protocol while Google OAuth and
+        -- Stytch user deletion remain on Stytch Consumer Auth; when no custom
+        -- EmailSender is configured, Stytch falls back cleanly to its built-in
+        -- OTP endpoints. Email 6-digit OTP sends are additionally protected by
+        -- SignUpAndOtpHardening (uniform Cloudflare Turnstile Managed
+        -- verification across new sign-ups and returning sign-ins, disposable
+        -- email domain rejection on new sign-ups, and generous per-network
+        -- new-Account creation pacing), while Google OAuth stays single-click
+        -- and Turnstile-free with extra per-network new-Account headroom and
+        -- closed-set sign-in error redirection if a shared network trips the
+        -- higher OAuth ceiling. Non-2xx, incomplete, or transport failures
+        -- across Stytch and custom EmailSender delivery record structured,
+        -- secret-free server-side JUL WARNING diagnostics without logging API
+        -- keys, OTP codes, or auth tokens.
+
+    @invariant AuthPostOriginCsrfProtection
+        -- State-changing /auth/* POST endpoints (/auth/logout,
+        -- /auth/account/delete, /auth/oauth/google/start, /auth/otp/send,
+        -- /auth/otp/verify, and the development-only /auth/oauth/google/local)
+        -- enforce origin-based CSRF protection by validating the Origin header
+        -- (falling back to Sec-Fetch-Site: same-origin or the Referer origin
+        -- when Origin is absent) against the application's configured canonical
+        -- origin, rejecting cross-origin POSTs (including Origin: null),
+        -- same-site subdomain POSTs (including Sec-Fetch-Site: same-site), and
+        -- POSTs lacking a valid same-origin signal with HTTP 403 before
+        -- mutating session, challenge, or Account state. In development,
+        -- loopback origins match across ephemeral ports when the configured
+        -- canonical origin is loopback while still rejecting cross-origin POSTs.
+
+    @invariant ImmediateIrreversibleAccountDeletion
+        -- From /account, an authenticated User can permanently delete their
+        -- Account behind an explicit confirmation step. Deletion removes the
+        -- external provider identity first (treating an already-absent 404
+        -- provider user as deleted without logging a warning, while recording
+        -- structured, secret-free server-side JUL WARNING diagnostics and
+        -- returning a retryable error without deleting the Account on other
+        -- non-2xx responses or transport failures), immediately signs the User
+        -- out across all active sessions, preserves append-only event history,
+        -- and allows later clean re-signup as a brand-new Account with the
+        -- same email.
+}
+
+enum AuthMethod {
+    google_oauth | email_otp
+}
+
+enum TurnstileOutcome {
+    passed | rejected | unavailable | bypassed_unconfigured
+}
+
+enum SignupPacingOutcome {
+    allowed | rate_limited
+}
+
+enum SignupAbuseSignalKind {
+    turnstile_rejected | turnstile_unavailable | disposable_email_rejected | disposable_email_burst | signup_network_limit_hit
+}
+
+contract SignUpAndOtpHardening {
+    is_disposable_email_domain: (email: String) -> Boolean
+    network_signup_limit: (auth_method: AuthMethod) -> Integer
+    evaluate_signup_network_pacing: (auth_method: AuthMethod, existing_active_account: Boolean, recent_new_accounts: Integer) -> SignupPacingOutcome
+    permits_new_account_creation: (outcome: SignupPacingOutcome) -> Boolean
+    classify_turnstile_verification: (configured: Boolean, token_present: Boolean, provider_verified: Boolean, provider_available: Boolean) -> TurnstileOutcome
+    permits_otp_send: (outcome: TurnstileOutcome) -> Boolean
+    abuse_signal_label: (kind: SignupAbuseSignalKind) -> String
+
+    @invariant UniformTurnstileOnEmailOtpSends
+        -- Every Email 6-digit OTP send request (POST /auth/otp/send — covering
+        -- both brand-new sign-ups and returning Account sign-ins, and both
+        -- initial requests from /auth/sign-in and resends from /auth/otp/verify)
+        -- requires Cloudflare Turnstile (Managed) verification whenever
+        -- Turnstile is configured, before dispatching an OTP email and without
+        -- revealing whether the submitted email already has an Account. Google
+        -- OAuth remains single-click and Turnstile-free (never rendering or
+        -- requiring Turnstile on /auth/oauth/google/start or
+        -- /auth/oauth/google/callback). When Turnstile is configured, the
+        -- sign-in OTP request form and OTP verification resend form embed the
+        -- Managed Turnstile widget and submit its single-use response token for
+        -- server-side verification through a replaceable foundation
+        -- TurnstileVerifier protocol so Cloudflare's siteverify endpoint,
+        -- unconfigured local development, and deterministic test verifiers
+        -- substitute cleanly without changing user-service consumers (with
+        -- Content-Security-Policy permitting Cloudflare's Turnstile script and
+        -- frame origin). Missing, invalid, expired, or replayed Turnstile
+        -- tokens reject the OTP send (HTTP 400) before sending an email or
+        -- revealing account status. Transient Turnstile siteverify outages or
+        -- timeouts fail closed on OTP send (HTTP 503) without burning OTP email
+        -- quota. When Turnstile is unconfigured in local development or
+        -- automated tests (or explicitly disabled), OTP sends proceed smoothly
+        -- without external network calls; partial configuration (only site key
+        -- or only secret key) fails fast at startup.
+
+    @invariant DisposableEmailDomainRejection
+        -- New Email 6-digit OTP sign-ups (any email address without an existing
+        -- active Account, including previously deleted Accounts) reject known
+        -- disposable or throwaway email domains before dispatching an OTP email
+        -- or creating an Account. Domain checks match both exact listed domains
+        -- and any subdomain of a listed domain (without false-matching
+        -- unrelated suffix substrings) against a curated static bundled domain
+        -- list requiring zero live network fetches during sign-in, while never
+        -- blocking legitimate consumer, educational, or workplace email
+        -- providers. Rejected visitors receive HTTP 400 and a calm message
+        -- recommending a regular email address or Google OAuth (preserving safe
+        -- return navigation), burning zero OTP emails and creating zero
+        -- throwaway Accounts. Existing active Accounts and Google OAuth
+        -- sign-ins are never blocked by the disposable-domain check.
+
+    @invariant GenerousPerNetworkNewAccountPacing
+        -- Brand-new Account creation (including re-signup after Account
+        -- deletion) is paced per coarse client network (exact IPv4 /32 or
+        -- IPv6 /64 prefix derived from trusted edge client-IP headers such as
+        -- CF-Connecting-IP, falling back to Fly-Client-IP, X-Forwarded-For, or
+        -- socket remote address) over a rolling
+        -- config.signup_network_window_hours-hour window:
+        --   1. Email 6-digit OTP permits up to config.signup_network_otp_limit
+        --      new Accounts per network per rolling window on both OTP
+        --      initiation (POST /auth/otp/send) and OTP verification
+        --      (POST /auth/otp/verify).
+        --   2. Google OAuth receives extra headroom, permitting up to
+        --      config.signup_network_oauth_limit total new Accounts per network
+        --      per rolling window, enforced on OAuth callback completion (never
+        --      blocking POST /auth/oauth/google/start).
+        --   3. Returning sign-ins for existing active Accounts are NEVER
+        --      restricted by per-network new-Account pacing and NEVER increment
+        --      the rolling new-Account counter across either Email 6-digit OTP
+        --      or Google OAuth.
+        --   4. Only actual brand-new Account creations increment the network's
+        --      rolling counter, kept in bounded ephemeral operational memory
+        --      rather than appended to the durable event store.
+        --   5. When a shared network trips the Email OTP ceiling, the visitor
+        --      receives HTTP 429 and a calm recovery message inviting them to
+        --      try Google OAuth, wait briefly, or contact support. When a
+        --      shared network trips the higher Google OAuth ceiling, the OAuth
+        --      callback clears any pending PKCE cookie and redirects via a
+        --      closed-set error code to /auth/sign-in (preserving safe return
+        --      navigation).
+
+    @invariant StructuredOperatorAbuseSignals
+        -- Server-side JUL WARNING diagnostics emit structured, secret-free
+        -- Operator abuse signals whenever sign-up or OTP hardening gates
+        -- trigger: Turnstile rejections (turnstile_rejected), upstream
+        -- Turnstile outages (turnstile_unavailable), disposable-email
+        -- rejections (disposable_email_rejected), per-network disposable-email
+        -- bursts reaching or exceeding config.disposable_email_burst_threshold
+        -- within the rolling window (disposable_email_burst), and per-network
+        -- new-Account creation ceiling hits across Email 6-digit OTP or Google
+        -- OAuth (signup_network_limit_hit). Each signal records coarse network
+        -- context (masked IPv4 /24 or IPv6 /48 prefix plus a non-reversible
+        -- short correlation fingerprint) and ASN context (from edge ASN
+        -- headers when present, or "unknown"), event kind, auth method, and
+        -- rolling count/limit (plus blocked disposable domain only on
+        -- disposable-domain events), while strictly redacting raw client IP
+        -- addresses, raw email addresses or local parts, Turnstile secrets and
+        -- response tokens, OTP codes, and session tokens.
 }
 
 entity Account {
     email: String
     active: Boolean
+    deleted: Boolean
     session_version: Integer
 }
 
-entity SignInLink {
-    account: Account
-    expires_at: Timestamp
-    used: Boolean
-}
-
-rule ProvisionAccount {
-    when: OperatorProvisionsAccount(operator, email)
-    requires: not exists Account{email: email}
-    ensures: Account.created(email: email, active: true, session_version: 0)
-}
-
-rule RequestLink {
-    when: VisitorRequestsLink(visitor, email)
-    let account = Account{email: email}
-    requires: exists account
-    requires: account.active
-    ensures: SignInLink.created(account: account, expires_at: now + 30.minutes, used: false)
+rule AuthenticateAccount {
+    when: UserAuthenticates(user, email)
+    let existing = Account{email: email}
+    requires: not exists existing or existing.active or existing.deleted
+    ensures:
+        if exists existing and not existing.deleted:
+            SessionIssued(account: existing)
+        else:
+            Account.created(email: email, active: true, deleted: false, session_version: 0)
     @guidance
-        -- Deliver to the registered address. Every visitor sees the same acknowledgement.
-}
-
-rule VerifyLink {
-    when: VisitorPresentsLink(visitor, link)
-    requires: link.account.active
-    requires: not link.used
-    requires: now < link.expires_at
-    ensures: link.used = true
-    ensures: SessionIssued(account: link.account)
-    @guidance
-        -- The session expires after 24 hours. Verification is bound to the
-        -- tenant, account, current session version and purpose of the signed link.
+        -- Completes Google OAuth or Email 6-digit OTP authentication via Stytch
+        -- (or the credential-free local development provider in development only)
+        -- using the provider-verified lowercase email address. Existing active
+        -- Accounts unify strictly by verified email across methods and are never
+        -- restricted or counted by per-network new-Account pacing; previously
+        -- deleted emails receive a brand-new Account identity (subject to
+        -- SignUpAndOtpHardening disposable-email rejection on Email OTP and
+        -- per-network new-Account pacing); Operator-deactivated Accounts are
+        -- rejected cleanly.
 }
 
 rule Logout {
-    when: AuthenticatedUserSignsOut(visitor, account)
+    when: AuthenticatedUserSignsOut(user, account)
+    requires: account.active
+    requires: not account.deleted
     ensures: account.session_version = account.session_version + 1
     @guidance
-        -- Clear the browser cookie. Earlier sessions and links cease to authenticate.
+        -- Clear the browser session cookie and any pending OAuth or Email OTP
+        -- sign-in cookies, and redirect 303 to /auth/sign-in?notice=signed-out
+        -- (closed-set notice parameter displaying "You have been signed out.").
+        -- Earlier sessions cease to authenticate immediately, and immediately
+        -- signing back in with Google OAuth (with account chooser) or Email
+        -- 6-digit OTP starts cleanly.
 }
 
-actor Operator {}
-actor Visitor {}
-
-surface OperatorProvisioning {
-    facing operator: Operator
-    provides:
-        OperatorProvisionsAccount(operator, email)
-        OperatorDeactivatesAccount(operator, account)
-}
-
-surface BrowserAuthentication {
-    facing visitor: Visitor
-    provides:
-        VisitorRequestsLink(visitor, email)
-        VisitorPresentsLink(visitor, link)
-        AuthenticatedUserSignsOut(visitor, account)
+rule DeleteAccount {
+    when: AuthenticatedUserDeletesAccount(user, account)
+    requires: account.active
+    requires: not account.deleted
+    ensures: account.active = false
+    ensures: account.deleted = true
+    ensures: account.session_version = account.session_version + 1
+    ensures: AccountDeleted(account: account)
+    @guidance
+        -- Requires explicit confirmation. Deletes the external provider user
+        -- first, then revokes all active sessions, clears browser auth cookies,
+        -- and preserves append-only event history.
 }
 
 rule DeactivateAccount {
     when: OperatorDeactivatesAccount(operator, account)
     requires: account.active
+    requires: not account.deleted
     ensures: account.active = false
+    ensures: account.session_version = account.session_version + 1
+    @guidance
+        -- Active sessions stop authenticating immediately and further sign-in
+        -- attempts for this email are rejected cleanly.
+}
+
+actor Operator {}
+actor User {}
+
+surface OperatorAccountManagement {
+    facing operator: Operator
+    provides:
+        OperatorDeactivatesAccount(operator, account)
+}
+
+surface BrowserAuthentication {
+    facing user: User
+    provides:
+        UserAuthenticates(user, email)
+        AuthenticatedUserSignsOut(user, account)
+        AuthenticatedUserDeletesAccount(user, account)
+    @guarantee NativeInAppSignInAndAccountManagement
+        -- Users access sign-in over GET or HEAD /auth/sign-in, sign in natively
+        -- with single-click Turnstile-free Google OAuth (prompted with account
+        -- selection) or an Email 6-digit OTP code (protected uniformly on
+        -- initial send and resend by Cloudflare Turnstile Managed whenever
+        -- configured, without leaking account existence, while staying smooth
+        -- in local development and automated tests when unconfigured or
+        -- substituted with a test verifier) without Operator provisioning,
+        -- reject known disposable/throwaway email domains on new Email OTP
+        -- sign-ups, apply generous per-network new-Account creation pacing
+        -- (config.signup_network_otp_limit for Email OTP and extra headroom up
+        -- to config.signup_network_oauth_limit for Google OAuth over a rolling
+        -- config.signup_network_window_hours-hour window, never restricting
+        -- returning active Accounts), return to their originating page
+        -- (defaulting to /), stay signed in across ~30-day rolling sessions,
+        -- sign out cleanly via origin-checked POST /auth/logout to
+        -- /auth/sign-in?notice=signed-out ("You have been signed out."), or
+        -- permanently delete their own Account behind an explicit confirmation
+        -- step from /account via origin-checked POST /auth/account/delete. All
+        -- /auth/* and /account responses emit explicit noindex directives
+        -- (X-Robots-Tag: noindex, nofollow and <meta name="robots">) so
+        -- authentication and account pages stay out of search engine indexes.
+}
+
+config {
+    session_ttl_days: Integer = 30
+    session_refresh_interval_hours: Integer = 24
+    otp_expiration_minutes: Integer = 10
+    otp_resend_cooldown_seconds: Integer = 60
+    signup_network_window_hours: Integer = 24
+    signup_network_otp_limit: Integer = 10
+    signup_network_oauth_limit: Integer = 15
+    disposable_email_burst_threshold: Integer = 3
 }
 
 -- Repository conventions

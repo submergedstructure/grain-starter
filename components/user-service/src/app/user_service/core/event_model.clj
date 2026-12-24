@@ -4,40 +4,64 @@
             [app.user-service.interface.schemas :as s]))
 
 (defeventmodel :user
-  {:description "Magic-link authentication for provisioned accounts."
+  {:description "Self-serve authentication (Google OAuth & Email 6-digit OTP via Stytch or local dev provider), Cloudflare Turnstile (Managed) OTP hardening, disposable email domain rejection, per-network new-account pacing, structured Operator abuse signals, operator deactivation, and self-serve account deletion."
    :commands
-   {
-    :user/provision {:description "ProvisionAccount" :schema s/address
-                  :reads #{:user/accounts} :produces #{:user/provisioned}
-                  :grain/allium [{:spec "app.allium"
-                                  :kind :rule :name "ProvisionAccount"}]}
-    :user/deactivate {:description "DeactivateAccount" :schema s/address
-                  :reads #{:user/accounts} :produces #{:user/deactivated}
-                  :grain/allium [{:spec "app.allium"
-                                  :kind :rule :name "DeactivateAccount"}]}
-    :user/send-magic-link {:description "RequestLink" :schema s/address
-                  :reads #{:user/accounts} :produces #{:user/magic-link-sent}
-                  :grain/allium [{:spec "app.allium"
-                                  :kind :rule :name "RequestLink"}]}
-    :user/verify-magic-link {:description "VerifyLink" :schema s/verification
-                  :reads #{:user/accounts} :produces #{:user/magic-link-verified}
-                  :grain/allium [{:spec "app.allium"
-                                  :kind :rule :name "VerifyLink"}]}
-    :user/logout {:description "Logout" :schema s/logout
-                  :reads #{:user/accounts} :produces #{:user/logged-out}
-                  :grain/allium [{:spec "app.allium"
-                                  :kind :rule :name "Logout"}]}
-   }
+   {:user/authenticate
+    {:description "AuthenticateAccount — unify existing active accounts by verified lowercase email (never restricted or counted by per-network signup pacing) or create a fresh account subject to disposable-email rejection (Email OTP) and generous rolling per-network new-account pacing (with extra Google OAuth headroom)."
+     :schema s/authenticate-command
+     :reads #{:user/accounts}
+     :produces #{:user/authenticated}
+     :grain/allium [{:spec "app.allium"
+                     :kind :rule
+                     :name "AuthenticateAccount"}]}
+
+    :user/deactivate
+    {:description "DeactivateAccount"
+     :schema s/address
+     :reads #{:user/accounts}
+     :produces #{:user/deactivated}
+     :grain/allium [{:spec "app.allium"
+                     :kind :rule
+                     :name "DeactivateAccount"}]}
+
+    :user/logout
+    {:description "Logout"
+     :schema s/logout
+     :reads #{:user/accounts}
+     :produces #{:user/logged-out}
+     :grain/allium [{:spec "app.allium"
+                     :kind :rule
+                     :name "Logout"}]}
+
+    :user/delete-account
+    {:description "DeleteAccount"
+     :schema s/delete-account
+     :reads #{:user/accounts}
+     :produces #{:user/deleted}
+     :grain/allium [{:spec "app.allium"
+                     :kind :rule
+                     :name "DeleteAccount"}]}}
+
    :events
-   {
-    :user/provisioned {:description "A sign-in account was provisioned." :schema s/identity-fields}
-    :user/deactivated {:description "The account was disabled." :schema s/identity-fields}
-    :user/magic-link-sent {:description "A sign-in email was requested." :schema s/issued}
-    :user/magic-link-verified {:description "A sign-in link was consumed." :schema s/identity-fields}
-    :user/logged-out {:description "All current sessions were revoked." :schema s/identity-fields}
-   }
-   :read-models {:user/accounts {:description "Identity and credential state per account."
-                                 :consumes events/types :version 1 :schema s/account}}
-   :todo-processors {:user/magic-link-email-todo
-                     {:description "Deliver the sign-in email." :subscribes #{:user/magic-link-sent}
-                      :reads #{} :produces #{}}}})
+   {:user/authenticated
+    {:description "A user signed in with a verified email address."
+     :schema s/authenticated-event}
+
+    :user/deactivated
+    {:description "The account was disabled by an operator."
+     :schema s/identity-fields}
+
+    :user/logged-out
+    {:description "All current sessions were revoked."
+     :schema s/identity-fields}
+
+    :user/deleted
+    {:description "The user permanently deleted their account."
+     :schema s/deleted-event}}
+
+   :read-models
+   {:user/accounts
+    {:description "Identity, active/deleted status, session generation, and external auth provider link per email."
+     :consumes events/types
+     :version 1
+     :schema s/account}}})

@@ -1,18 +1,34 @@
 {:paths []
  :aliases
  {:dev {:extra-paths ["development/src"]
-        :extra-deps {poly/email {:local/root "components/email"}
+        :extra-deps {poly/auth-provider {:local/root "components/auth-provider"}
+                     poly/auth-provider-local {:local/root "components/auth-provider-local"}
+                     poly/auth-provider-stytch {:local/root "components/auth-provider-stytch"}
+                     poly/email {:local/root "components/email"}
                      poly/email-mailpit {:local/root "components/email-mailpit"}
+                     poly/email-resend {:local/root "components/email-resend"}
                      poly/email-ses {:local/root "components/email-ses"}
                      poly/jwt {:local/root "components/jwt"}
                      poly/status-service {:local/root "components/status-service"}
+                     poly/turnstile {:local/root "components/turnstile"}
+                     poly/turnstile-cloudflare {:local/root "components/turnstile-cloudflare"}
                      poly/ui-agent {:local/root "components/ui-agent"}
                      poly/ui-agent-sdk {:local/root "components/ui-agent-sdk"}
                      poly/user-service {:local/root "components/user-service"}
                      poly/web-api {:local/root "bases/web-api"}}
         :jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
                    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]}
-  :test {:extra-paths ["components/email-mailpit/test" "components/email-ses/test" "components/jwt/test" "components/status-service/test" "components/user-service/test"
+  :test {:extra-paths ["components/auth-provider-local/test"
+                       "components/auth-provider-stytch/test"
+                       "components/email/test"
+                       "components/email-mailpit/test"
+                       "components/email-resend/test"
+                       "components/email-ses/test"
+                       "components/jwt/test"
+                       "components/status-service/test"
+                       "components/turnstile/test"
+                       "components/turnstile-cloudflare/test"
+                       "components/user-service/test"
                        "bases/web-api/test"]}
   :nrepl {:main-opts ["-m" "nrepl.cmdline" "--bind" "127.0.0.1"]}
   :poly {:extra-deps {polylith/clj-poly {:mvn/version "0.2.22"}}

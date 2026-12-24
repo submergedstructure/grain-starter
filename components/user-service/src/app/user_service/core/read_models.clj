@@ -7,17 +7,36 @@
 
 (rmp/defreadmodel :user accounts
   {:version 1 :key :email-address :events events/types :state-schema s/account}
-  "Current identity, session generation and pending link per registered email."
-  [state event] (logic/account-state state event))
+  "Current identity, active/deleted status, session generation, and external auth provider link per email."
+  [state event]
+  (logic/account-state state event))
 
-(defn account [ctx email]
+(defn account
+  "Look up the raw account state for an email address, including deactivated or deleted records."
+  [ctx email]
   (when-let [address (logic/normalize email)]
     (rmp/value ctx :user/accounts address)))
 
-(defn session [ctx token]
-  (when-let [claims (jwt/claims (:auth/secret ctx) "session" (:tenant-id ctx) token)]
-    (let [user (account ctx (:email claims))]
-      (when (and (:active user) (= (:user-id claims) (str (:user-id user)))
-                 (= (:version claims) (:version user)))
-        {:user-id (:user-id user) :email (:email-address user)
-         :tenant-id (:tenant-id ctx) :token-version (:version user)}))))
+(defn active-account
+  "Look up an active, non-deleted account for email."
+  [ctx email]
+  (let [user (account ctx email)]
+    (when (logic/active-account? user)
+      user)))
+
+(defn session
+  "Verify a signed session token against live account state, returning claims and an optional refreshed token."
+  [ctx token]
+  (let [now-sec (logic/now ctx)]
+    (when-let [claims (jwt/claims (:auth/secret ctx) "session" (:tenant-id ctx) token now-sec)]
+      (let [user (account ctx (:email claims))]
+        (when (and (logic/active-account? user)
+                   (= (:user-id claims) (str (:user-id user)))
+                   (= (:version claims) (:version user)))
+          {:user-id (:user-id user)
+           :email (:email-address user)
+           :tenant-id (:tenant-id ctx)
+           :token-version (:version user)
+           :provider-user-id (:provider-user-id user)
+           :refresh-token (when (logic/session-needs-refresh? claims now-sec)
+                            (logic/signed-session-token ctx user))})))))

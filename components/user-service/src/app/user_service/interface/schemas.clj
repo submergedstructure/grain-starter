@@ -13,16 +13,49 @@
          #"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*"
          #"\p{javaWhitespace}*+\z")]])
 
-(def address [:map [:email-address :user/email-address]])
+(def auth-method
+  [:enum :google-oauth :email-otp])
+
+(def turnstile-outcome
+  [:enum :passed :rejected :unavailable :bypassed-unconfigured])
+
+(def signup-pacing-outcome
+  [:enum :allowed :rate-limited])
+
+(def signup-abuse-signal-kind
+  [:enum
+   :turnstile-rejected
+   :turnstile-unavailable
+   :disposable-email-rejected
+   :disposable-email-burst
+   :signup-network-limit-hit])
+
+(def address
+  [:map [:email-address :user/email-address]])
+
 (def identity-fields
   "Stored event payload. Historical events may carry addresses accepted before syntax validation."
   [:map [:email-address :string] [:user-id :uuid]])
-(def issued [:map [:email-address :string] [:user-id :uuid] [:link-id :uuid]
-             [:issued-at :int] [:version :int]])
-(def verification [:map [:email-address :user/email-address] [:user-id :uuid] [:link-id :uuid] [:version :int]])
-(def account [:map [:email-address :string] [:user-id :uuid] [:active :boolean]
-              [:version :int] [:revision :uuid] [:issued-at {:optional true} :int]
-              [:link-id {:optional true} :uuid]])
+
+(def authenticated-event
+  [:map
+   [:email-address :string]
+   [:user-id :uuid]
+   [:provider-user-id {:optional true} [:maybe :string]]
+   [:auth-method :user/auth-method]
+   [:created :boolean]])
+
+(def deleted-event
+  [:map
+   [:email-address :string]
+   [:user-id :uuid]
+   [:provider-user-id {:optional true} [:maybe :string]]])
+
+(def authenticate-command
+  [:map
+   [:email-address :user/email-address]
+   [:provider-user-id {:optional true} [:maybe :string]]
+   [:auth-method :user/auth-method]])
 
 (def logout
   [:map {:closed true}
@@ -30,7 +63,29 @@
    [:command/id {:optional true} :uuid]
    [:command/timestamp {:optional true} :time/offset-date-time]])
 
+(def delete-account
+  [:map {:closed true}
+   [:command/name {:optional true} [:= :user/delete-account]]
+   [:command/id {:optional true} :uuid]
+   [:command/timestamp {:optional true} :time/offset-date-time]])
+
+(def account
+  [:map
+   [:email-address :string]
+   [:user-id :uuid]
+   [:active :boolean]
+   [:deleted :boolean]
+   [:version :int]
+   [:revision :uuid]
+   [:provider-user-id {:optional true} [:maybe :string]]])
+
 (defschemas schemas
   {:user/email-address email-address
-   :user/provision address :user/deactivate address :user/send-magic-link address
-   :user/verify-magic-link verification :user/logout logout})
+   :user/auth-method auth-method
+   :user/turnstile-outcome turnstile-outcome
+   :user/signup-pacing-outcome signup-pacing-outcome
+   :user/signup-abuse-signal-kind signup-abuse-signal-kind
+   :user/authenticate authenticate-command
+   :user/deactivate address
+   :user/logout logout
+   :user/delete-account delete-account})
