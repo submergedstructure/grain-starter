@@ -16,3 +16,11 @@
              [key "magic-link" tenant (jwt/sign key "magic-link" data 1)]
              [key "magic-link" tenant "bad"]]]
       (is (nil? (jwt/claims secret purpose scope value))))))
+
+(deftest evaluates-expiration-against-explicit-now-sec
+  (let [tenant (random-uuid)
+        key (str (random-uuid))
+        token (jwt/sign key "session" {:tenant-id (str tenant)} 1000)]
+    (is (= "session" (:purpose (jwt/claims key "session" tenant token 999))))
+    (is (nil? (jwt/claims key "session" tenant token 1000)))
+    (is (nil? (jwt/claims key "session" tenant token 1001)))))

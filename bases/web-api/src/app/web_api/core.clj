@@ -92,6 +92,10 @@
                   {:datastar-url (str ui-asset-root "/datastar-rocket-1.0.5.js")
                    :head (list [:script {:type "module"
                                          :src (str ui-asset-root "/starbase-modal-95880e351cf3.js")}]
+                               [:script {:type "module"
+                                         :src (str ui-asset-root "/starbase-details-944a4431231b.js")}]
+                               [:script {:type "module"
+                                         :src (str ui-asset-root "/starbase-toggle-3ac44fbb4e28.js")}]
                                (agent/page-head (or agent-adapter sdk/adapter) ui-asset-root))}})
                #{["/actions" :post [(datastar/action-handler context {})] :route-name ::actions]
                  ["/healthcheck" :get (fn [_] {:status 200 :body "OK"}) :route-name ::health]}))}))
