@@ -19,3 +19,4 @@ register on load. Inspect them with [`tools/catalog`](https://github.com/ObneyAI
 
 - For REPL-first iteration across JVM Clojure and `shadow-cljs` ClojureScript (edited-namespace reloads, restarts after registration or route changes, and cold Polylith verification), follow [`clj-nrepl`](../clj-nrepl/SKILL.md).
 - For non-obvious bugs, flaky tests, or regressions, follow [`clj-debug`](../clj-debug/SKILL.md) to establish a red-capable feedback loop before editing.
+- For structural navigation, impact analysis, static diagnostics, and safe refactors across `.clj`, `.cljc`, and `.cljs` (without introducing `declare`), use [`clj-lsp`](../clj-lsp/SKILL.md); review diffs against [`clj-style`](../clj-style/SKILL.md) and separate mechanism from policy within Polylith and Grain boundaries using [`clj-refactor`](../clj-refactor/SKILL.md).

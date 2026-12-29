@@ -2,8 +2,10 @@ Third-party skill attribution and licenses
 ==========================================
 
 The Clojure and ClojureScript workflow skills `clj-nrepl` (adapted from
-`jolt-nrepl` and `jolt-watch`) and `clj-debug` (adapted from `jolt-debug`)
-under `.agents/skills/` are adapted from `jlt-commons/jolt-skills`
+`jolt-nrepl` and `jolt-watch`), `clj-debug` (adapted from `jolt-debug`),
+`clj-style` (adapted from `jolt-style`), `clj-refactor` (adapted from
+`clj-refactor`), and `clj-lsp` (adapted from `jolt-lsp`) under
+`.agents/skills/` are adapted from `jlt-commons/jolt-skills`
 (https://github.com/jlt-commons/jolt-skills), licensed under the Eclipse
 Public License - v 2.0 (EPL-2.0).
 

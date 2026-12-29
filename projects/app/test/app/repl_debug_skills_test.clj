@@ -373,14 +373,11 @@
           (is (not (re-find #"(?i)^#!.*\b(?:python|pypy|ruby|jruby|truffleruby)" first-line))
               (str "Skill file must not use a Python or Ruby shebang: " (.getPath file))))))
 
-    (testing "deferred and out-of-scope skills are absent"
+    (testing "out-of-scope skills are absent"
       (is (not (contains? skill-subdirs "clj-watch"))
           "Standalone clj-watch skill is out of scope and must not exist")
       (is (empty? (filter #(re-find #"(?i)^jolt" %) skill-subdirs))
-          "No jolt* skill directories may exist under .agents/skills/")
-      (doseq [issue-2-skill ["clj-style" "clj-refactor" "clj-lsp"]]
-        (is (not (contains? skill-subdirs issue-2-skill))
-            (str "Issue #2 skill is out of scope for Issue #1: " issue-2-skill))))
+          "No jolt* skill directories may exist under .agents/skills/"))
 
     (testing "single root app.allium and repository language lints pass"
       (is (.exists (repo-file "app.allium"))
