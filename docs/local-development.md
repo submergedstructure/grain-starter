@@ -1,6 +1,6 @@
 # Run Grain Starter locally
 
-You'll need Git, a JDK (21 recommended), and the Clojure CLI. Docker Compose is optional and only needed if you want to inspect rendered HTML OTP emails in a local Mailpit inbox.
+You'll need Git, a JDK (21 recommended), and the Clojure CLI. Node.js/npm is needed when editing and recompiling ClojureScript client assets with `shadow-cljs`. Docker Compose is optional and only needed if you want to inspect rendered HTML OTP emails in a local Mailpit inbox.
 
 ## Zero-Docker quick start (default)
 
@@ -37,3 +37,27 @@ docker compose up -d mailpit
 ```
 
 Request a 6-digit code on [http://127.0.0.1:8080/auth/sign-in](http://127.0.0.1:8080/auth/sign-in), then open the [Mailpit inbox](http://127.0.0.1:8025) to inspect the delivered HTML and plain-text email. Local delivery requires no cloud credentials. To stop, press Ctrl-C in the app terminal and run `docker compose down` to remove the Mailpit container and its messages.
+
+## Develop client-side code in ClojureScript (`shadow-cljs`)
+
+Application-owned browser scripts (`auth-sign-in`, `umami-analytics`, and `webmcp`) are authored in ClojureScript under each owning component's `src/app/<component>/client/` directory and compiled with [shadow-cljs](https://shadow-cljs.github.io/docs/UsersGuide.html) using `deps.edn` (`:cljs` alias) and `shadow-cljs.edn`.
+
+Install the local `shadow-cljs` npm launcher once per clone:
+
+```sh
+npm install
+```
+
+Watch a build while editing ClojureScript sources:
+
+```sh
+npx shadow-cljs watch auth-sign-in
+# or: npx shadow-cljs watch umami-analytics
+# or: npx shadow-cljs watch webmcp
+```
+
+Generate optimized release bundles into each component's `resources/web-api/public/assets/` directory before committing or building an uberjar:
+
+```sh
+npm run cljs:release
+```

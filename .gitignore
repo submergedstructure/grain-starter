@@ -6,3 +6,9 @@
 target/
 .clj-kondo/imports/
 storage/
+node_modules/
+.shadow-cljs/
+**/resources/web-api/public/assets/cljs-runtime/
+**/resources/web-api/public/assets/manifest.edn
+**/resources/web-api/public/assets/*.js.map
+

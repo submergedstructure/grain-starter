@@ -139,6 +139,9 @@
 (defn view-file? [path]
   (= "views.clj" (service-relative path)))
 
+(defn client-file? [path]
+  (str/ends-with? path ".cljs"))
+
 (defn interface-file? [path]
   (boolean (re-matches #"interface(?:\.(?:clj|cljc|cljs)|/.+)" (or (service-relative path) ""))))
 
@@ -203,7 +206,7 @@
             error [{:file path :row 1 :col 1 :kind :parse-error :message (str "Cannot lint source: " error)}]
             (and (re-find #"(?:^|/)logic\.(?:clj|cljc|cljs)$" path) (not= path (canonical-file area)))
             [{:file path :row 1 :col 1 :kind :duplicate-logic :message (str "Only one logic.clj is allowed per service; use " (canonical-file area))}]
-            (or (= path (canonical-file area)) (view-file? path)) []
+            (or (= path (canonical-file area)) (view-file? path) (client-file? path)) []
             :else
             (for [form forms
                   :when (and (function-def? info known form)

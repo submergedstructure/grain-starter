@@ -1,0 +1,11 @@
+{
+  "name": "grain-starter",
+  "private": true,
+  "scripts": {
+    "cljs:compile": "shadow-cljs compile auth-sign-in umami-analytics webmcp",
+    "cljs:release": "shadow-cljs release auth-sign-in umami-analytics webmcp"
+  },
+  "devDependencies": {
+    "shadow-cljs": "^3.7.1"
+  }
+}

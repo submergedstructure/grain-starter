@@ -23,7 +23,8 @@
 
 (defn read-source [file platform]
   (let [forms (reader/parse-string-all (slurp file)
-                {:all true :auto-resolve-ns true :read-cond :allow :features #{platform}})]
+                {:all true :auto-resolve-ns true :read-cond :allow :features #{platform}
+                 :readers (fn [tag] (fn [val] (tagged-literal tag val)))})]
     {:file file :forms forms :info (source/ns-info forms)}))
 
 (defn definitions [sources]

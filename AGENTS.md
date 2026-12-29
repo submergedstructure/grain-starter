@@ -1,6 +1,6 @@
 # Working in Grain Starter
 
-Use Clojure for the application and its Polylith tests. Use Babashka or shell for tooling. Python and Ruby are prohibited throughout the project, including one-off development commands, generators, test harnesses, hooks and CI.
+Use Clojure for the application and its Polylith tests, and ClojureScript (compiled with `shadow-cljs`) for application-owned client-side browser code rather than raw JavaScript. Use Babashka or shell for tooling. Python and Ruby are prohibited throughout the project, including one-off development commands, generators, test harnesses, hooks and CI.
 
 Write the README for people discovering Grain Starter. Introduce the project and link to task-oriented guides in `docs/`. Put human how-to instructions in those guides and contributor rules in this file or the relevant project skill.
 
@@ -58,6 +58,8 @@ When updating Starbase or Rocket, preserve the Starbase module’s relative impo
 Build a bespoke component only when the existing components, individually or in combination, cannot deliver a specific requirement. In that change, identify the closest library component and the behaviour it cannot provide.
 
 A Grain view can opt a Starbase dialog into browser-agent actions with `app.ui-agent.interface/dialog`. Give the control a stable page-unique ID and explicitly declare each permitted action and its confirmation policy. Route agent actions through the existing UI handlers. Keep SDK imports and generated component references inside the browser adapter. Run the native WebMCP project test and the ordinary Chromium, Firefox and WebKit tests when changing this contract.
+
+Write application-owned browser scripts in ClojureScript under the owning component's `src/app/<component>/client/` directory rather than hand-authoring raw `.js` files. `shadow-cljs` is configured as a project dependency via `package.json`, the `:cljs` alias in root `deps.edn`, and `shadow-cljs.edn`. After editing `.cljs` sources, rebuild the release bundles with `npm run cljs:release` (or `npx shadow-cljs release auth-sign-in umami-analytics webmcp`) and verify with `clojure -M:poly test :all`.
 
 ## Verification
 

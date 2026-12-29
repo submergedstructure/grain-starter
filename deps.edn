@@ -34,6 +34,10 @@
                        "components/turnstile-cloudflare/test"
                        "components/user-service/test"
                        "bases/web-api/test"]}
+  :cljs {:extra-paths ["components/analytics-umami/src"
+                       "components/ui-agent-sdk/src"
+                       "components/user-service/src"]
+         :extra-deps {thheller/shadow-cljs {:mvn/version "3.7.1"}}}
   :nrepl {:main-opts ["-m" "nrepl.cmdline" "--bind" "127.0.0.1"]}
   :poly {:extra-deps {polylith/clj-poly {:mvn/version "0.2.22"}}
          :jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"

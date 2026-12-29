@@ -1,0 +1,19 @@
+{:deps {:aliases [:cljs]}
+
+ :builds
+ {:auth-sign-in
+  {:target :browser
+   :output-dir "components/user-service/resources/web-api/public/assets"
+   :asset-path "/assets"
+   :modules {:auth-sign-in {:init-fn app.user-service.client.auth-sign-in/init!}}}
+
+  :umami-analytics
+  {:target :browser
+   :output-dir "components/analytics-umami/resources/web-api/public/assets"
+   :asset-path "/assets"
+   :modules {:umami-analytics {:init-fn app.analytics-umami.client.umami-analytics/init!}}}
+
+  :webmcp
+  {:target :esm
+   :output-dir "components/ui-agent-sdk/resources/web-api/public/assets"
+   :modules {:webmcp {:init-fn app.ui-agent-sdk.client.webmcp/init!}}}}}
