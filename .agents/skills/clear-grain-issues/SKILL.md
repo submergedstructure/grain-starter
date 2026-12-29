@@ -77,6 +77,35 @@ Use your agent runtime's native subagent and isolated-worktree primitives to map
    - If a running stage subagent must be aborted, cancel it via your harness's task-cancellation primitive and release GitHub ownership with an audit comment.
 5. **Wait reactively:** After dispatching all parallel subagents ready in the current turn, report concise status to the user and wait for subagent completion notifications.
 
+### HITL Concurrency Rule & Optional Signaling
+
+Whenever an issue pauses on a HITL gate (`hitl-paused` from Stage 1, Stage 3, Stage 4, Stage 5, or an optional Step 4 roadmap-sync choice):
+
+1. **Parallel-subagent HITL concurrency rule (harness-neutral):**
+   - **While one or more sibling worktree subagents are still in flight:** Do **NOT** block the orchestrator turn with a synchronous/blocking question prompt (such as an interactive `ask_question` tool) — doing so stalls completion wakeups for healthy parallel issues. Instead, surface the numbered HITL questions (with `➡️` recommendations) prominently in your reply and end your turn so parallel subagents keep waking you up.
+   - **When ZERO other subagents are in flight** (either immediately on HITL pause, or once the last running parallel subagent completes while one or more issues remain `hitl-paused`): If your harness provides a native interactive question prompt and the pending decision fits concise multiple-choice options (including Approve / Decline / Request changes for `reconsider-base-change`), you may invoke that blocking question prompt; otherwise present the HITL prompt directly in chat and end your turn.
+2. **Optional macOS HITL audio chime (safe no-op elsewhere):**
+   - On every new entry into `hitl-paused` (whether or not sibling subagents are still running), play a short local chime when macOS `afplay` and the sound file are present (override via `GRAIN_HITL_SOUND`):
+     ```sh
+     if command -v afplay >/dev/null 2>&1; then
+       HITL_SOUND="${GRAIN_HITL_SOUND:-/System/Library/Sounds/Glass.aiff}"
+       [ -f "$HITL_SOUND" ] && afplay "$HITL_SOUND" >/dev/null 2>&1 || true
+     fi
+     ```
+     *(Synchronous playback avoids truncation on shell exit and is a safe no-op when `afplay` or the sound file is absent.)*
+3. **Optional T3 Code sidebar signaling (skip outside T3 Code):**
+   - When running inside **T3 Code** with T3 MCP tools available, signal `hitl-paused` proactively in the sidebar:
+     - Remember the orchestrator thread's clean baseline title (e.g., `Clear Grain Issues`) before the first HITL rename so it can be restored later.
+     - **On entering `hitl-paused` (or when the paused set changes):**
+       - `t3_thread_update({ action: "rename", title: "⚠️ HITL (#<N1>, #<N2>) — <clean-title>" })` *(or `"⚠️ HITL (Roadmap Sync) — <clean-title>"` for Step 4)*
+       - `t3_thread_organize({ action: "pin" })`
+       - `t3_thread_organize({ action: "mark_unread" })`
+       - `link_issue({ url: "https://github.com/<owner>/<repo>/issues/<N>" })` *(using the dynamically detected `<owner>/<repo>`)*
+     - **On resolving or cancelling a HITL gate:**
+       - If other issues remain `hitl-paused`, keep pinned and update the title to list the remaining `#`s.
+       - When zero issues remain `hitl-paused`, restore the baseline title and unpin: `t3_thread_update({ action: "rename", title: "<clean-title>" })` and `t3_thread_organize({ action: "unpin" })`.
+   - Outside T3 Code, skip these T3 MCP calls cleanly and apply rules 1 and 2 directly.
+
 ---
 
 ## Orchestrator Procedure
@@ -129,8 +158,8 @@ Whenever one or more subagents complete, read each subagent's final JSON result 
   - Call `gh_ownership.bb handoff <N> --from-task <stage1-taskId> --to-task <stage2-taskId> --stage propagate-tests --branch <branch>`.
 - **`status == "needs_hitl"`:**
   - Update GitHub ownership to `--to-task "orchestrator:<this-id>" --stage "hitl-paused" --branch <branch>`.
-  - Surface the exact numbered questions (with `➡️` recommendations) to the user for issue `#<N>` while all other parallel issues keep progressing.
-  - When the user replies with answers, launch a fresh Stage 1 subagent scoped to `<worktree_path>` injecting the user's answers and handing off ownership to the new `task_id`.
+  - Follow the **HITL Concurrency Rule & Optional Signaling** above (never block on a synchronous question prompt while sibling subagents are in flight), and surface the exact numbered questions (with `➡️` recommendations) to the user for issue `#<N>` while all other parallel issues keep progressing.
+  - When the user replies with answers, update or clear any optional HITL sidebar signal and launch a fresh Stage 1 subagent scoped to `<worktree_path>` injecting the user's answers and handing off ownership to the new `task_id`.
 
 #### On Stage 2 (`propagate-tests`) completion
 - **`status == "completed"`:**
@@ -146,13 +175,13 @@ Whenever one or more subagents complete, read each subagent's final JSON result 
   - Call `gh_ownership.bb handoff <N> --from-task <stage3-taskId> --to-task <stage4-taskId> --stage validate-witness --branch <branch>`.
 - **`status == "needs_hitl"` (e.g., `reconsider-base-change`):**
   - Update GitHub ownership to `--to-task "orchestrator:<this-id>" --stage "hitl-paused" --branch <branch>`.
-  - Present the exact `reconsider-base-change` proposal to the user: affected `bases/` paths, review `fingerprint`, rationale, and concrete `git diff --cached -- bases/` — explicitly noting the pre-commit lint requires human approval.
-  - Once the user explicitly approves, record the receipt in the worktree:
+  - Follow the **HITL Concurrency Rule & Optional Signaling** above, and present the exact `reconsider-base-change` proposal to the user: affected `bases/` paths, review `fingerprint`, rationale, and concrete `git diff --cached -- bases/` — explicitly noting the pre-commit lint requires human approval.
+  - Once the user explicitly approves, update or clear any optional HITL sidebar signal and record the receipt in the worktree:
     ```sh
     bb scripts/lint_base_changes.bb approve <FINGERPRINT> "<Human reviewer>" "<Approved rationale>" "<WORKTREE_PATH>"
     bb scripts/lint_base_changes.bb check "<WORKTREE_PATH>"
     ```
-    Then immediately launch **Stage 4 (`validate-witness`)** and hand off ownership to `<stage4-taskId>`.
+    Then immediately launch **Stage 4 (`validate-witness`)** and hand off ownership to `<stage4-taskId>`. (If the user declines, clear/update any optional HITL sidebar signal and release ownership with an audit comment.)
 - **`status == "spec_revision_needed"`:**
   - Route back to Stage 1 (`spec-topology`, scoped to `<worktree_path>`) → Stage 2 → Stage 3 → Stage 4 (counts toward repair cap).
 
@@ -162,7 +191,7 @@ Whenever one or more subagents complete, read each subagent's final JSON result 
   - **If the `main` merge slot is free:** Immediately launch **Stage 5 (`merge-verify`)** in a fresh-context subagent (per Step 3) and hand off ownership with `--stage "merge-verify"`.
   - **If another issue currently holds the `main` merge slot:** Keep `#<N>` in the FIFO merge queue and hand off ownership to `orchestrator:<this-id>` with `--stage "merge-queued"`, while continuing Stages 1–4 for all other parallel issues.
 - **`verdict == "NEEDS_HITL"`:**
-  - Pause issue `#<N>` (`hitl-paused`), surface the exact missing approval/question to the user, and keep other parallel issues moving.
+  - Pause issue `#<N>` (`hitl-paused`), follow the **HITL Concurrency Rule & Optional Signaling** above, surface the exact missing approval/question to the user, and keep other parallel issues moving. Clear or update any optional HITL sidebar signal once resolved.
 - **`verdict == "FAIL"` or `"INCONCLUSIVE"`:**
   - Increment issue `#<N>`'s `repair_cycles` counter.
   - **If `repair_cycles > 2` (safety cap reached):** Release GitHub ownership with an audit comment summarizing the unresolved Stage 4 violations and the worktree branch, report the stalled issue clearly to the user, and continue clearing all other independent issues.
@@ -191,8 +220,8 @@ Run **at most one** Stage 5 (`merge-verify`) subagent on the root checkout (`mai
      - **If `nontrivial_conflict == false`:** Proceed immediately to sub-step 3 (**Publish & Close**).
    - **`status == "needs_hitl"` (e.g., `reconsider-base-change` required):**
      - Hand off ownership to `orchestrator:<this-id>` with `--stage "hitl-paused"`.
-     - Present the exact `base_change_proposal` (`paths`, `fingerprint`, `rationale`, `diff_summary`, and target checkout) to the user — never bypass with `--no-verify`.
-     - Once approved, record the receipt with `bb scripts/lint_base_changes.bb approve ...` and launch a fresh Stage 5 subagent to complete the merge and post-merge verification.
+     - Follow the **HITL Concurrency Rule & Optional Signaling** above, and present the exact `base_change_proposal` (`paths`, `fingerprint`, `rationale`, `diff_summary`, and target checkout) to the user — never bypass with `--no-verify`.
+     - Once approved, update or clear any optional HITL sidebar signal, record the receipt with `bb scripts/lint_base_changes.bb approve ...`, and launch a fresh Stage 5 subagent to complete the merge and post-merge verification.
    - **`status == "failed"`:**
      - Verify root `main` is clean at `<MAIN_BASE_SHA>`, unlock the `main` merge slot, increment `repair_cycles`, and either release with an audit comment (`repair_cycles > 2`) or route deterministically by `failure.recommended_routing`.
 3. **Publish, release, close & dispatch next work (Orchestrator Only, after green Stage 5 + any Post-Merge Witness `PASS`):**
@@ -223,5 +252,6 @@ Check `app.allium` on the freshly pushed `main` per [roadmap-updates.md](../gril
 ### Step 5: Clean Completion
 
 Stop once zero `unblocked_unclaimed` issues remain, zero active subagent tasks remain, and optional Step 4 is complete or skipped:
+- If any issues remain `hitl-paused` now that zero subagents are in flight, follow the **HITL Concurrency Rule & Optional Signaling** (blocking prompt now permitted if supported); otherwise verify any optional T3 Code HITL sidebar signal is cleared and unpinned.
 - Verify no stale claims from this orchestrator remain on any open issue.
 - Present a concise final summary table listing merged & closed issues (linked title, `origin/main` commit SHA, `clojure -M:poly test :all` result), any paused issues (branch name and exact next action), and any remaining `grain:feature` issues blocked on non-`grain:feature` open issues.
