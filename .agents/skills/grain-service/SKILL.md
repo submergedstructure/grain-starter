@@ -16,3 +16,6 @@ code. Event names are persisted, and processor names identify checkpoints.
 Load the service’s declaration namespaces from the application before building routes,
 starting workers or verifying the [Event Model](../event-model/SKILL.md). The macros
 register on load. Inspect them with [`tools/catalog`](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/code-agent-tools.md#catalog).
+
+- For REPL-first iteration across JVM Clojure and `shadow-cljs` ClojureScript (edited-namespace reloads, restarts after registration or route changes, and cold Polylith verification), follow [`clj-nrepl`](../clj-nrepl/SKILL.md).
+- For non-obvious bugs, flaky tests, or regressions, follow [`clj-debug`](../clj-debug/SKILL.md) to establish a red-capable feedback loop before editing.

@@ -38,6 +38,24 @@ docker compose up -d mailpit
 
 Request a 6-digit code on [http://127.0.0.1:8080/auth/sign-in](http://127.0.0.1:8080/auth/sign-in), then open the [Mailpit inbox](http://127.0.0.1:8025) to inspect the delivered HTML and plain-text email. Local delivery requires no cloud credentials. To stop, press Ctrl-C in the app terminal and run `docker compose down` to remove the Mailpit container and its messages.
 
+## Interactive JVM nREPL workflow (MCP-agnostic)
+
+You can connect to Grain Starter's JVM nREPL from any nREPL MCP server, editor client (CIDER, Calva, Conjure), or fall back to Polylith CLI test runs when no nREPL client is attached:
+
+- **Discover an existing server first:** Look for `.nrepl-port` in the repository root before starting a new REPL.
+- **Lightweight brick-level nREPL (pure logic, schemas, reducers, brick tests):**
+  ```sh
+  clojure -M:dev:test:nrepl
+  ```
+  Uses the `:nrepl` alias in root `deps.edn` (bound to `127.0.0.1`) and writes `.nrepl-port` automatically.
+- **Full-app loopback nREPL (live Grain system, Event Store, read models, HTTP routes):**
+  ```sh
+  (cd projects/app && NREPL_PORT=7888 clojure -M:run)
+  ```
+  Starts the application on `127.0.0.1:8080`, listens for nREPL connections on `127.0.0.1:7888`, and installs Grain's dev `code-agent-tools`.
+
+Reload only the edited application namespaces while iterating, restart the app whenever Grain registrations or HTTP routes change, and finish with a cold `clojure -M:poly test` run before committing.
+
 ## Develop client-side code in ClojureScript (`shadow-cljs`)
 
 Application-owned browser scripts (`auth-sign-in`, `umami-analytics`, and `webmcp`) are authored in ClojureScript under each owning component's `src/app/<component>/client/` directory and compiled with [shadow-cljs](https://shadow-cljs.github.io/docs/UsersGuide.html) using `deps.edn` (`:cljs` alias) and `shadow-cljs.edn`.
@@ -55,6 +73,11 @@ npx shadow-cljs watch auth-sign-in
 # or: npx shadow-cljs watch umami-analytics
 # or: npx shadow-cljs watch webmcp
 ```
+
+Attach a CLJS REPL strictly per the official [shadow-cljs User's Guide](https://shadow-cljs.github.io/docs/UsersGuide.html) once the watched build is open in a browser tab:
+
+- **Via nREPL (`.shadow-cljs/nrepl.port`):** Connect your nREPL MCP or editor client to the port in `.shadow-cljs/nrepl.port`, switch to a build with `(shadow.cljs.devtools.api/nrepl-select :auth-sign-in)` (or `:umami-analytics` / `:webmcp`), and return to JVM Clojure with `:cljs/quit`.
+- **Via CLI (`shadow-cljs cljs-repl`):** Run `npx shadow-cljs cljs-repl auth-sign-in` (or `umami-analytics` / `webmcp`) and exit with `:cljs/quit`.
 
 Generate optimized release bundles into each component's `resources/web-api/public/assets/` directory before committing or building an uberjar:
 
