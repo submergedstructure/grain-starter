@@ -68,11 +68,12 @@ Always look for an already-running server inside the current worktree before sta
      ```sh
      (cd projects/app && NREPL_PORT=7888 clojure -M:run)
      ```
-     Starts the full `web-api` application on `127.0.0.1:8080`, binds an nREPL server on `127.0.0.1:7888`, and installs Grain's `ai.obney.grain.code-agent-tools.interface` in `dev` mode.
-     - **Temporary full-app caveat until `#4` ships:** `clojure -M:run` does not yet write or clean up `projects/app/.nrepl-port` automatically (deferred to `#4`). Target the running full app explicitly with `--port 7888`:
-       ```sh
-       bb scripts/nrepl.bb eval --port 7888 -e "(require 'ai.obney.grain.code-agent-tools.interface) ..."
-       ```
+     Starts the full `web-api` application on `127.0.0.1:8080`, binds an nREPL server on `127.0.0.1:7888`, installs Grain's `ai.obney.grain.code-agent-tools.interface` in `dev` mode, automatically writes `projects/app/.nrepl-port` on start (recording the actual bound port, including for ephemeral `NREPL_PORT=0`), and removes `projects/app/.nrepl-port` on clean stop or failed startup. Because `<repo-root>/.nrepl-port` (`brick`) and `projects/app/.nrepl-port` (`app`) remain disjoint, both REPLs can run concurrently; `bb scripts/nrepl.bb eval` connects automatically when only one is live, and requires explicit `--target brick` or `--target app` disambiguation when both are live:
+     ```sh
+     bb scripts/nrepl.bb eval -e "(do (require 'ai.obney.grain.code-agent-tools.interface) (ai.obney.grain.code-agent-tools.interface/invoke-query {:query/name :status/ping}))"
+     # When both brick and app REPLs are live simultaneously:
+     bb scripts/nrepl.bb eval --target app -e "(do (require 'ai.obney.grain.code-agent-tools.interface) (ai.obney.grain.code-agent-tools.interface/invoke-query {:query/name :status/ping}))"
+     ```
 
 ---
 

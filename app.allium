@@ -40,6 +40,22 @@ contract GrainApplication {
         -- inbox without cloud credentials. Production supports Resend or AWS
         -- SES (or Stytch built-in OTP delivery) and never selects Mailpit.
 
+    @invariant LocalDevelopmentNreplDiscovery
+        -- Interactive nREPL access remains strictly opt-in and loopback-only
+        -- (127.0.0.1): when NREPL_PORT is unset (the default for local runs,
+        -- production, and automated tests), no nREPL server starts and zero
+        -- .nrepl-port files are created on disk. When NREPL_PORT is configured
+        -- (including ephemeral port 0, which records the actual bound port),
+        -- starting the full application writes its bound port to .nrepl-port
+        -- in the application working directory (projects/app/.nrepl-port when
+        -- run from projects/app), kept cleanly disjoint from the brick-level
+        -- repository-root .nrepl-port so both REPLs can run concurrently and
+        -- be discovered without manual port flags. Stopping cleanly removes
+        -- the .nrepl-port file written on start, and a failed start removes it
+        -- while releasing any already-acquired resources. If the process
+        -- terminates abruptly without clean shutdown, read-only discovery
+        -- detects and reports the stale port file without mutating it.
+
     @invariant EdgeCachingAndLiveStreaming
         -- Static UI assets are served publicly with cacheable HTTP headers
         -- (long-lived immutable caching for versioned or content-hashed .js
@@ -64,8 +80,9 @@ contract GrainApplication {
         -- history while rebuilding disposable projection state.
 
     @invariant Stop
-        -- Stopping releases the HTTP listener, scheduled work, cache and
-        -- event store. A failed start releases resources already acquired.
+        -- Stopping releases the HTTP listener, optional loopback nREPL
+        -- listener and its .nrepl-port discovery file, scheduled work, cache
+        -- and event store. A failed start releases resources already acquired.
 }
 
 -- Optional cookieless web analytics

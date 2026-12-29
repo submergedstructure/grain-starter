@@ -163,11 +163,26 @@
             (is (boolean (re-find #"\(def\s+\S+\*" body))
                 "clj-nrepl must note that temporary live JVM def captures still work"))
 
-          (testing "notes the temporary --port 7888 override for full-app NREPL_PORT=7888 until #4 ships"
-            (is (boolean (re-find #"--port\s+7888" body))
-                "clj-nrepl must document the temporary --port 7888 override for full-app nREPL")
-            (is (boolean (re-find #"#4\b" body))
-                "clj-nrepl must note that automatic full-app .nrepl-port parity is deferred until #4")))))))
+          (testing "documents automatic projects/app/.nrepl-port start/stop discovery and --target disambiguation with the #4 caveat removed"
+            (let [discovery-section (extract-h2-section body #"(?i)^##\s+2\.\s+JVM Clojure nREPL Discovery")]
+              (is (not (re-find #"#4\b" body))
+                  "clj-nrepl must remove the temporary #4 caveat once full-app .nrepl-port parity ships")
+              (is (not (re-find #"(?i)temporary\s+full-app\s+caveat|does\s+not\s+yet\s+write" body))
+                  "clj-nrepl must remove the temporary manual-port caveat for full-app nREPL")
+              (is (not (re-find #"--port\s+7888" body))
+                  "clj-nrepl must not require a manual --port 7888 workaround for full-app nREPL")
+              (is (some? discovery-section)
+                  "clj-nrepl must retain Section 2 covering JVM Clojure nREPL discovery and startup modes")
+              (when discovery-section
+                (is (str/includes? discovery-section "projects/app/.nrepl-port")
+                    "clj-nrepl Section 2 must reference projects/app/.nrepl-port")
+                (is (boolean (re-find #"(?is)(?:write|creat|expos).{0,220}projects/app/\.nrepl-port|projects/app/\.nrepl-port.{0,220}(?:start|write|creat)" discovery-section))
+                    "clj-nrepl Section 2 must document automatic projects/app/.nrepl-port creation on start")
+                (is (boolean (re-find #"(?is)(?:clean|remov|delet).{0,180}projects/app/\.nrepl-port|projects/app/\.nrepl-port.{0,220}(?:clean|remov|stop|shutdown)" discovery-section))
+                    "clj-nrepl Section 2 must document automatic projects/app/.nrepl-port cleanup on stop")
+                (is (and (str/includes? discovery-section "--target brick")
+                         (str/includes? discovery-section "--target app"))
+                    "clj-nrepl Section 2 must document explicit --target brick and --target app disambiguation when both REPLs are live")))))))))
 
 (deftest clj-debug-skill-aligns-phase-1-and-phase-4-with-babashka-workflow
   (let [skill-file (repo-file ".agents/skills/clj-debug/SKILL.md")
@@ -217,21 +232,35 @@
         (is (boolean (re-find #"(?is)optional.{0,60}\bmcp\b|\bmcp\b.{0,60}optional" repl-bullet))
             "AGENTS.md REPL bullet must keep connected nREPL MCP as an optional accelerator alongside cold fallbacks"))))
 
-  (testing "docs/local-development.md lists Babashka prerequisite and documents the bb nREPL workflow and #4 caveat"
+  (testing "docs/local-development.md lists Babashka prerequisite and documents automatic projects/app/.nrepl-port start/stop discovery and --target disambiguation"
     (let [doc-file (repo-file "docs/local-development.md")
           content (read-if-exists doc-file)]
       (is (.exists doc-file) "docs/local-development.md must exist")
       (when content
-        (let [intro (first (str/split content #"\r?\n##\s+"))]
+        (let [intro (first (str/split content #"\r?\n##\s+"))
+              nrepl-section (extract-h2-section content #"(?i)^##\s+Interactive JVM nREPL workflow\b")]
           (is (boolean (re-find #"(?i)babashka" (or intro "")))
-              "docs/local-development.md prerequisites intro must list Babashka"))
-        (is (str/includes? content "scripts/nrepl.bb")
-            "docs/local-development.md must document bb scripts/nrepl.bb discovery and evaluation")
-        (is (str/includes? content "bb repl --connect")
-            "docs/local-development.md must document plain bb repl --connect alongside the helper")
-        (is (and (boolean (re-find #"--port\s+7888" content))
-                 (boolean (re-find #"#4\b" content)))
-            "docs/local-development.md must note the temporary --port 7888 caveat for NREPL_PORT=7888 until #4 ships"))))
+              "docs/local-development.md prerequisites intro must list Babashka")
+          (is (str/includes? content "scripts/nrepl.bb")
+              "docs/local-development.md must document bb scripts/nrepl.bb discovery and evaluation")
+          (is (str/includes? content "bb repl --connect")
+              "docs/local-development.md must document plain bb repl --connect alongside the helper")
+          (is (not (re-find #"#4\b" content))
+              "docs/local-development.md must remove the temporary #4 caveat once full-app .nrepl-port parity ships")
+          (is (not (re-find #"--port\s+7888" content))
+              "docs/local-development.md must remove the temporary manual --port 7888 workaround")
+          (is (some? nrepl-section)
+              "docs/local-development.md must contain the Interactive JVM nREPL workflow section")
+          (when nrepl-section
+            (is (str/includes? nrepl-section "projects/app/.nrepl-port")
+                "docs/local-development.md nREPL section must document projects/app/.nrepl-port")
+            (is (boolean (re-find #"(?is)(?:write|creat|expos).{0,220}projects/app/\.nrepl-port|projects/app/\.nrepl-port.{0,220}(?:start|write|creat)" nrepl-section))
+                "docs/local-development.md must document automatic projects/app/.nrepl-port creation on start")
+            (is (boolean (re-find #"(?is)(?:clean|remov|delet).{0,180}projects/app/\.nrepl-port|projects/app/\.nrepl-port.{0,220}(?:clean|remov|stop|shutdown)" nrepl-section))
+                "docs/local-development.md must document automatic projects/app/.nrepl-port cleanup on stop")
+            (is (and (str/includes? nrepl-section "--target")
+                     (boolean (re-find #"(?i)--target\s+(?:app|brick)" nrepl-section)))
+                "docs/local-development.md must document explicit --target disambiguation when both brick and app REPLs are live"))))))
 
   (testing "README.md mentions Babashka .nrepl-port discovery and safe stateless evaluation under What this fork adds"
     (let [readme-file (repo-file "README.md")

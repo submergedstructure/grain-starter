@@ -32,7 +32,8 @@
             [app.user-service.interface :as users]
             [app.web-api.auth-config :as auth-config]
             [app.web-api.auth-http :as auth-http])
-  (:import [java.nio.file Files]
+  (:import [java.net ServerSocket]
+           [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (defmethod ig/init-key ::pubsub [_ config] (pubsub/start config))
@@ -197,9 +198,35 @@
     (web/start service-map)))
 (defmethod ig/halt-key! ::http [_ server] (web/stop server))
 
+(defn- nrepl-bound-port [server]
+  (or (:port server)
+      (when-let [^ServerSocket socket (:server-socket server)]
+        (.getLocalPort socket))))
+
 (defmethod ig/init-key ::nrepl [_ {:keys [port]}]
-  (nrepl/start-server :bind "127.0.0.1" :port port))
-(defmethod ig/halt-key! ::nrepl [_ server] (nrepl/stop-server server))
+  (let [server (nrepl/start-server :bind "127.0.0.1" :port port)
+        bound-port (nrepl-bound-port server)
+        port-file (.getCanonicalFile (io/file ".nrepl-port"))]
+    (try
+      (when-not (and (integer? bound-port) (<= 1 bound-port 65535))
+        (throw (ex-info "Unable to determine bound nREPL port" {:port bound-port})))
+      (spit port-file (str bound-port "\n"))
+      {:server server :port bound-port :port-file port-file}
+      (catch Throwable cause
+        (io/delete-file port-file true)
+        (try
+          (nrepl/stop-server server)
+          (catch Throwable _
+            nil))
+        (throw cause)))))
+
+(defmethod ig/halt-key! ::nrepl [_ {:keys [server port-file]}]
+  (try
+    (when server
+      (nrepl/stop-server server))
+    (finally
+      (when port-file
+        (io/delete-file port-file true)))))
 
 (defn- connection [settings]
   (case (keyword (:event-store-conn/type settings))

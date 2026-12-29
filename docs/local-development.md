@@ -56,17 +56,17 @@ Use Babashka's `scripts/nrepl.bb` helper as the default CLI/agent workflow for d
   ```sh
   (cd projects/app && NREPL_PORT=7888 clojure -M:run)
   ```
-  Starts the application on `127.0.0.1:8080`, listens for nREPL connections on `127.0.0.1:7888`, and installs Grain's dev `code-agent-tools`. Until `#4` ships automatic `projects/app/.nrepl-port` start/stop parity, pass `--port 7888` explicitly when targeting the full app with `scripts/nrepl.bb`.
+  Starts the application on `127.0.0.1:8080`, listens for nREPL connections on `127.0.0.1:7888`, installs Grain's dev `code-agent-tools`, automatically writes `projects/app/.nrepl-port` on start (recording the actual bound port, including for ephemeral `NREPL_PORT=0`), and removes `projects/app/.nrepl-port` on clean stop or failed startup. Because `<repo-root>/.nrepl-port` (`brick`) and `projects/app/.nrepl-port` (`app`) are kept separate, both REPLs can run side-by-side without overwriting each other.
 - **Evaluate safely in a fresh stateless session:**
   ```sh
   bb scripts/nrepl.bb eval -e "(+ 1 2)"
-  bb scripts/nrepl.bb eval --port 7888 -e "(keys (ns-publics 'user))"
+  bb scripts/nrepl.bb eval --target app -e "(keys (ns-publics 'user))"
   bb scripts/nrepl.bb eval --stdin <<'EOF'
   (require 'app.user-service.core.logic)
   (app.user-service.core.logic/normalize-email " Alice@Example.com ")
   EOF
   ```
-  Connects automatically when one worktree target is live, fails fast when both `brick` and `app` are live without `--target` or `--port`, enforces bounded printing (`--print-length 100`, `--print-level 20`, `--max-output-chars 16000`) and a default timeout (`--timeout-ms 10000`), and prints structured exception diagnostics to stderr on failure.
+  Connects automatically when one worktree target is live, fails fast when both `brick` and `app` are live so you choose explicitly with `--target brick`, `--target app`, or `--port <port>`, enforces bounded printing (`--print-length 100`, `--print-level 20`, `--max-output-chars 16000`) and a default timeout (`--timeout-ms 10000`), and prints structured exception diagnostics to stderr on failure.
 - **Quick ad-hoc one-liners (`bb repl --connect`):** On Babashka `>= 1.13.232`, you can also run `bb repl --connect -e '(+ 1 2)'` (or `bb repl --connect 7888 -e '(+ 1 2)'`) directly.
 
 Reload only the edited application namespaces while iterating, restart the app whenever Grain registrations or HTTP routes change, and finish with a cold `clojure -M:poly test` run before committing.
