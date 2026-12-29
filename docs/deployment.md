@@ -125,7 +125,7 @@ When placing Cloudflare (or another reverse proxy/CDN) in front of your app:
 2. **Disable Rocket Loader:** Under **Speed → Optimization → Content Optimization**, turn **Rocket Loader OFF** (Rocket Loader interferes with ES module scripts and Datastar initialization).
 3. **Cache static assets (`/assets/*`):** Add a Cache Rule matching `starts_with(http.request.uri.path, "/assets/")` with **Edge TTL: Respect origin** and **Browser TTL: Respect origin**.
    - Versioned `.js` bundles (`datastar-rocket-1.0.5.js`, `starbase-*-<hash>.js`, `ui-sdk-*.js`) emit `Cache-Control: public, max-age=31536000, immutable` with no `Set-Cookie`.
-   - Unversioned static assets (`auth-sign-in.js`, icons, stylesheets) emit `Cache-Control: public, max-age=300, s-maxage=86400, stale-while-revalidate=86400` with no `Set-Cookie`; app-owned scripts referenced with `?v=<12-hex-sha256>` bust caches automatically on deploy.
+   - Unversioned static assets (`auth-sign-in.js`, `umami-analytics.js`, icons, stylesheets) emit `Cache-Control: public, max-age=300, s-maxage=86400, stale-while-revalidate=86400` with no `Set-Cookie`; app-owned scripts referenced with `?v=<12-hex-sha256>` bust caches automatically on deploy.
 4. **Keep Datastar SSE streams unbuffered:** Grain Starter emits `Cache-Control: no-cache, no-store, no-transform` and `X-Accel-Buffering: no` on all `text/event-stream` responses, and `Cache-Control: no-store` on dynamic HTML and `/healthcheck`. Avoid global Bot Fight Mode rules that inject HTML interstitials onto live SSE streams.
 
 ## 6. Backup Verification & Disaster Recovery Drills
@@ -177,3 +177,65 @@ bb scripts/sqlite_backup.bb verify /tmp/restore-drill/events.sqlite
    ```sh
    fly secrets unset BACKUP_AUTO_RESTORE
    ```
+
+## 7. Optional Cookieless Web Analytics (Umami Cloud or Self-Hosted)
+
+Grain Starter ships an opt-in, cookieless, zero-PII web analytics integration powered by `components/analytics` and `components/analytics-umami`. Local development, automated test suites, and staging environments stay unconfigured and completely silent by default (zero tags, zero external requests, zero CSP analytics origins).
+
+### 7.1 Create an Umami Website
+
+- **Umami Cloud:** Sign in to [Umami Cloud](https://cloud.umami.is/) (choosing your preferred data region), click **Add website**, enter your production domain (for example `app.example.com`), and copy the generated **Website ID** (`data-website-id`). Keep the default script URL (`https://cloud.umami.is/script.js`).
+- **Self-hosted Umami:** Create the website in your self-hosted Umami dashboard and note its **Website ID**, HTTPS script URL (for example `https://analytics.example.com/script.js`), and optional separate collection origin (`ANALYTICS__UMAMI_HOST_URL`).
+
+### 7.2 Configure Production Environment Secrets
+
+Enable analytics on your production Fly.io app only (leaving staging and local `.env` unset):
+
+```sh
+# Umami Cloud (uses default https://cloud.umami.is/script.js)
+fly secrets set \
+  ANALYTICS__PROVIDER="umami" \
+  ANALYTICS__UMAMI_WEBSITE_ID="<umami-website-uuid>" \
+  ANALYTICS__UMAMI_DOMAINS="app.example.com"
+```
+
+For a self-hosted Umami deployment, also pass `ANALYTICS__UMAMI_SCRIPT_URL` (and optionally `ANALYTICS__UMAMI_HOST_URL` if collection runs on a separate origin):
+
+```sh
+fly secrets set \
+  ANALYTICS__PROVIDER="umami" \
+  ANALYTICS__UMAMI_WEBSITE_ID="<umami-website-uuid>" \
+  ANALYTICS__UMAMI_DOMAINS="app.example.com" \
+  ANALYTICS__UMAMI_SCRIPT_URL="https://analytics.example.com/script.js" \
+  ANALYTICS__UMAMI_HOST_URL="https://collect.example.com"
+```
+
+- When enabled, Grain Starter emits the deferred cache-busted first-party hygiene script (`/assets/umami-analytics.js?v=<12-hex-sha256>`) followed by the deferred Umami tracker script on Datastar pages and participating HTML pages (`/`, `/auth/sign-in`, `/auth/otp/verify`, `/account`, `/auth/account-deleted`), while excluding `/auth/oauth/google/local` and non-HTML endpoints such as `/healthcheck`.
+- `Content-Security-Policy` automatically extends `script-src` and `connect-src` with only the active provider's required origins (Umami Cloud adds `https://cloud.umami.is`, `https://api-gateway.umami.dev`, and `https://gateway.umami.is`; self-hosted Umami adds only your configured script and host origins).
+- To disable analytics immediately without removing the stored website ID, run `fly secrets set ANALYTICS__PROVIDER="none"`.
+
+### 7.3 Exclude Operator Browsers
+
+Rather than adding cookie banners or in-app opt-out toggles on `/account`, exclude your own browsers using Umami's standard `localStorage` flag on `https://app.example.com`. Open DevTools Console and run:
+
+```js
+localStorage.setItem("umami.disabled", "1");
+```
+
+Both Umami and Grain Starter's `grainUmamiBeforeSend` hygiene wrapper drop all pageviews while this flag is present. To re-enable tracking on a test browser profile, run `localStorage.removeItem("umami.disabled")`.
+
+### 7.4 Verify Live Pageview Hygiene & CSP
+
+After deploying with Umami enabled:
+
+1. **Check rendered tags, CSP headers, and cookie-free public responses:**
+   ```sh
+   curl -fsSI https://app.example.com/ | grep -iE 'content-security-policy|set-cookie'
+   curl -fsS  https://app.example.com/ | grep -E 'umami-analytics\.js|data-website-id'
+   ```
+   Confirm zero `Set-Cookie` headers on public routes, zero inline `<script>` blocks, `script-src` includes your Umami script origin, and `connect-src` includes `'self'` plus the expected collection origins.
+2. **Verify zero-PII hygiene, Datastar deduplication, and blocker resilience in a clean browser window** (without `umami.disabled`):
+   - Visit `https://app.example.com/?q=secret+test&utm_source=smoke&page=2#section` and confirm in DevTools Network (`POST .../api/send`) and Umami Realtime that the recorded URL is strictly `/?utm_source=smoke` (non-UTM query parameters and `#section` stripped; `utm_source` preserved) and zero browser cookies are set.
+   - Trigger Datastar refreshes or in-place `history.pushState`/`replaceState` updates on the same pathname and confirm zero duplicate pageviews are transmitted.
+   - Navigate to another same-origin page and verify the transmitted `referrer` strips non-UTM query parameters.
+   - Block your Umami script host in DevTools Request Blocking and verify pages and Datastar interactions continue cleanly with zero uncaught console errors.

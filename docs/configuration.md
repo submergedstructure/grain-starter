@@ -57,11 +57,30 @@ Built-in signup hardening defaults (see [app.allium](../app.allium)):
 - **Per-network new-account pacing:** Ephemeral rolling 24-hour ceiling of **10** new Email OTP accounts and **15** total new accounts via Google OAuth per client network (IPv4 `/32` or IPv6 `/64`, resolved from `CF-Connecting-IP` → `Fly-Client-IP` → `X-Forwarded-For` → socket IP). Returning active accounts are never restricted or counted.
 - **Structured abuse signals:** Secret-free JUL `WARNING` logs (`signup-abuse-signal`) record masked `/24` or `/48` prefixes, correlation fingerprints, and ASN metadata without logging raw IPs, email addresses, OTP codes, or secrets.
 
+## Optional cookieless web analytics (`AnalyticsProvider` / Umami)
+
+Grain Starter exposes a replaceable `AnalyticsProvider` foundation protocol (`components/analytics`) with a cookieless **Umami** implementation (`components/analytics-umami`) supporting both **Umami Cloud** and **self-hosted Umami** instances.
+
+When `ANALYTICS__UMAMI_WEBSITE_ID` and `ANALYTICS__UMAMI_DOMAINS` are left unset (the default for local development and automated test suites), analytics stays completely disabled via a no-op provider: rendered pages omit analytics script tags, `Content-Security-Policy` adds zero analytics origins, and zero external analytics network requests occur. Setting `ANALYTICS__PROVIDER=none` disables analytics explicitly even if other analytics keys remain configured. Partial or malformed configuration (for example setting only a website ID without allowed domains, an unknown provider, malformed hostnames, or a non-HTTPS script/host URL outside local `dev`) fails fast at startup.
+
+| Config key | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `:analytics/provider` | `ANALYTICS__PROVIDER` | `nil` (auto-selects `:umami` when both website ID and domains are set, else `:none`) | `:none` or `:umami` (or an `AnalyticsProvider` instance in tests). |
+| `:analytics/umami-website-id` | `ANALYTICS__UMAMI_WEBSITE_ID` | `nil` | Umami website ID (UUID) emitted in `data-website-id`. |
+| `:analytics/umami-script-url` | `ANALYTICS__UMAMI_SCRIPT_URL` | `"https://cloud.umami.is/script.js"` | Umami tracker script URL (Umami Cloud default or self-hosted HTTPS URL; HTTP loopback is permitted strictly in `dev` for tests). |
+| `:analytics/umami-domains` | `ANALYTICS__UMAMI_DOMAINS` | `nil` | Comma-separated bare lowercase hostnames permitted to report pageviews (for example `app.example.com`). |
+| `:analytics/umami-host-url` | `ANALYTICS__UMAMI_HOST_URL` | `nil` | Optional custom/self-hosted Umami collection host origin emitted in `data-host-url` and added to CSP `connect-src` (HTTPS required outside `dev`). |
+
+When enabled:
+- **Zero-PII hygiene (`umami-analytics.js`):** A deferred, cache-busted first-party hygiene wrapper (`/assets/umami-analytics.js?v=<12-hex-sha256>`) runs before the Umami tracker via `data-before-send="grainUmamiBeforeSend"`, preserving only non-blank UTM campaign parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`), stripping all other query parameters and `#fragments`, applying the same stripping to same-origin referrers, deduplicating consecutive same-pathname pageviews (safe for Datastar updates), enforcing `data-domains`, and honoring `localStorage.getItem("umami.disabled")`. Adopters can extend `sanitizePathname` in `umami-analytics.js` if their app has private parameterized routes to redact.
+- **Dynamic CSP & cookieless posture:** `Content-Security-Policy` adds the script origin to `script-src` and `'self'` plus collection origins to `connect-src` (including `https://api-gateway.umami.dev` and `https://gateway.umami.is` only when using Umami Cloud `https://cloud.umami.is/script.js`, plus any custom `ANALYTICS__UMAMI_HOST_URL`). Public HTML pages and static assets emit zero `Set-Cookie` headers, zero inline `<script>` blocks, and zero cookie consent banners.
+- **Operator self-exclusion:** Exclude your own browsers in DevTools Console with `localStorage.setItem("umami.disabled", "1")` (and re-enable with `localStorage.removeItem("umami.disabled")`).
+
 ## Edge caching & live SSE headers
 
 The `web-api` base attaches response headers automatically without extra configuration:
 - **Versioned `.js` assets** (`*-<12-hex>.js` or `*-<semver>.js` under `UI__ASSET_ROOT`): `Cache-Control: public, max-age=31536000, immutable` (no `Set-Cookie`).
-- **Unversioned static assets** (under `UI__ASSET_ROOT` or `/favicon.ico`): `Cache-Control: public, max-age=300, s-maxage=86400, stale-while-revalidate=86400` (no `Set-Cookie`). App-owned scripts such as `auth-sign-in.js` are linked with a content-hashed `?v=<12-hex-sha256>` query revision.
+- **Unversioned static assets** (under `UI__ASSET_ROOT` or `/favicon.ico`): `Cache-Control: public, max-age=300, s-maxage=86400, stale-while-revalidate=86400` (no `Set-Cookie`). App-owned scripts such as `auth-sign-in.js` and `umami-analytics.js` are linked with a content-hashed `?v=<12-hex-sha256>` query revision.
 - **Datastar SSE streams** (`text/event-stream`): `Cache-Control: no-cache, no-store, no-transform` and `X-Accel-Buffering: no`.
 - **Dynamic HTML, API routes & `/healthcheck`:** Default `Cache-Control: no-store`. All `/auth/*` and `/account` responses also emit `X-Robots-Tag: noindex, nofollow`.
 
