@@ -174,15 +174,29 @@ contract SelfServeAuthentication {
 
     @invariant ImmediateIrreversibleAccountDeletion
         -- From /account, an authenticated User can permanently delete their
-        -- Account behind an explicit confirmation step. Deletion removes the
-        -- external provider identity first (treating an already-absent 404
-        -- provider user as deleted without logging a warning, while recording
-        -- structured, secret-free server-side JUL WARNING diagnostics and
-        -- returning a retryable error without deleting the Account on other
-        -- non-2xx responses or transport failures), immediately signs the User
-        -- out across all active sessions, preserves append-only event history,
-        -- and allows later clean re-signup as a brand-new Account with the
-        -- same email.
+        -- Account behind an explicit confirmation step. Deletion commits
+        -- locally first (DeleteAccount), immediately signing the User out
+        -- across all active sessions, clearing browser cookies, redirecting
+        -- to /auth/account-deleted, preserving append-only event history, and
+        -- allowing later clean re-signup as a brand-new Account with the same
+        -- email. Whenever the deleted Account carried a linked external
+        -- AuthProvider identity (provider_user_id), local deletion durably
+        -- schedules external identity removal (ExternalIdentityDeletion) for a
+        -- single-owner post-commit background automation processor (leaving
+        -- deletion unaffected when no provider_user_id was linked). That
+        -- processor removes the external provider identity via the replaceable
+        -- AuthProvider protocol using post-effect checkpointing, treats an
+        -- already-absent 404 provider user as deleted idempotently without
+        -- logging a warning, and confirms completion via
+        -- RecordExternalIdentityDeleted so completed or already-absent external
+        -- identities never retry infinitely. On transient non-2xx provider
+        -- responses or transport failures, structured secret-free server-side
+        -- JUL WARNING diagnostics (status, error_type, error_message,
+        -- request_id) are logged and the pending ExternalIdentityDeletion stays
+        -- durably queued for automatic periodic retry (via a stateless
+        -- CAS-guarded 5-minute periodic trigger that the processor acknowledges
+        -- as a no-op when idle) without blocking or rolling back local Account
+        -- deletion.
 }
 
 enum AuthMethod {
@@ -305,17 +319,28 @@ entity Account {
     active: Boolean
     deleted: Boolean
     session_version: Integer
+    provider_user_id: String?
+}
+
+entity ExternalIdentityDeletion {
+    account: Account
+    provider_user_id: String
+    cleaned: Boolean
+    requested_at: Timestamp
+    cleaned_at: Timestamp?
 }
 
 rule AuthenticateAccount {
-    when: UserAuthenticates(user, email)
+    when: UserAuthenticates(user, email, provider_user_id)
     let existing = Account{email: email}
     requires: not exists existing or existing.active or existing.deleted
     ensures:
         if exists existing and not existing.deleted:
+            if provider_user_id != null:
+                existing.provider_user_id = provider_user_id
             SessionIssued(account: existing)
         else:
-            Account.created(email: email, active: true, deleted: false, session_version: 0)
+            Account.created(email: email, active: true, deleted: false, session_version: 0, provider_user_id: provider_user_id)
     @guidance
         -- Completes Google OAuth or Email 6-digit OTP authentication via Stytch
         -- (or the credential-free local development provider in development only)
@@ -349,11 +374,44 @@ rule DeleteAccount {
     ensures: account.active = false
     ensures: account.deleted = true
     ensures: account.session_version = account.session_version + 1
+    ensures:
+        if account.provider_user_id != null:
+            ExternalIdentityDeletion.created(
+                account: account,
+                provider_user_id: account.provider_user_id,
+                cleaned: false,
+                requested_at: now
+            )
+    ensures: account.provider_user_id = null
     ensures: AccountDeleted(account: account)
     @guidance
-        -- Requires explicit confirmation. Deletes the external provider user
-        -- first, then revokes all active sessions, clears browser auth cookies,
-        -- and preserves append-only event history.
+        -- Requires explicit confirmation. Commits Account deletion locally
+        -- first—immediately revoking all active sessions, clearing browser
+        -- cookies, redirecting to /auth/account-deleted, and preserving
+        -- append-only event history. Whenever a linked external AuthProvider
+        -- provider_user_id was present, durably queues ExternalIdentityDeletion
+        -- for the single-owner post-commit automation to delete the external
+        -- provider user asynchronously with automatic periodic retry on
+        -- transient AuthProvider outages (never calling AuthProvider before
+        -- local Account deletion commits and never blocking or rolling back
+        -- local deletion when AuthProvider is unavailable).
+}
+
+rule RecordExternalIdentityDeleted {
+    when: ExternalIdentityCleanupWorkerConfirmsDeletion(worker, deletion)
+    requires: deletion.account.deleted
+    requires: not deletion.cleaned
+    ensures: deletion.cleaned = true
+    ensures: deletion.cleaned_at = now
+    @guidance
+        -- Recorded by the single-owner post-commit external identity cleanup
+        -- processor once AuthProvider confirms removal of provider_user_id for
+        -- a permanently deleted Account (treating already-absent 404 external
+        -- users idempotently without infinite retry loops). Transient
+        -- AuthProvider outages leave ExternalIdentityDeletion pending for
+        -- automatic periodic retry (via a stateless CAS-guarded 5-minute
+        -- periodic trigger that the processor acknowledges as a no-op when
+        -- idle) without blocking or rolling back local Account deletion.
 }
 
 rule DeactivateAccount {
@@ -369,6 +427,7 @@ rule DeactivateAccount {
 
 actor Operator {}
 actor User {}
+actor ExternalIdentityCleanupWorker {}
 
 surface OperatorAccountManagement {
     facing operator: Operator
@@ -376,10 +435,16 @@ surface OperatorAccountManagement {
         OperatorDeactivatesAccount(operator, account)
 }
 
+surface ExternalIdentityCleanupIntegration {
+    facing worker: ExternalIdentityCleanupWorker
+    provides:
+        ExternalIdentityCleanupWorkerConfirmsDeletion(worker, deletion)
+}
+
 surface BrowserAuthentication {
     facing user: User
     provides:
-        UserAuthenticates(user, email)
+        UserAuthenticates(user, email, provider_user_id)
         AuthenticatedUserSignsOut(user, account)
         AuthenticatedUserDeletesAccount(user, account)
     @guarantee NativeInAppSignInAndAccountManagement

@@ -1,5 +1,7 @@
 (ns app.web-api.authentication-test
-  (:require [clojure.data.json :as json]
+  (:require [ai.obney.grain.event-store-v3.interface :as events]
+            [ai.obney.grain.periodic-task.interface :as periodic]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -20,8 +22,18 @@
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.security MessageDigest]
-           [java.time Duration]
+           [java.time Duration Instant]
            [java.util Base64]))
+
+(defn- wait-until
+  [pred timeout-ms]
+  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+    (loop []
+      (if-let [res (pred)]
+        res
+        (if (< (System/currentTimeMillis) deadline)
+          (do (Thread/sleep 50) (recur))
+          nil)))))
 
 (defn- url-encode [value]
   (URLEncoder/encode (str value) StandardCharsets/UTF_8))
@@ -301,7 +313,7 @@
                             (is (= 303 (:status (req :get "/account" nil (:cookies cb)))))
                             (is (= 303 (:status (req :get "/account" nil auth-jar)))))))))))))
 
-          (testing "self-serve Account deletion fails safely when provider is down, then removes provider user, revokes sessions, and allows clean brand-new re-signup"
+          (testing "self-serve Account deletion commits locally even when provider is down, revokes sessions, completes external deletion on retry once provider recovers, and allows clean brand-new re-signup"
             (let [send-res (req :post "/auth/otp/send"
                                 (form-body {:email-address "delete-me@example.org" :return-to "/"})
                                 {})
@@ -318,19 +330,28 @@
                   "Deletion requires explicit confirmation")
 
               (local-auth/set-fail-delete! local-provider true)
-              (let [failed (req :post "/auth/account/delete" (form-body {:confirm-delete "DELETE"}) jar)]
-                (is (= 503 (:status failed)))
-                (is (= 200 (:status (req :get "/account" nil jar)))
-                    "Account remains intact when provider deletion fails"))
-              (local-auth/set-fail-delete! local-provider false)
-
               (let [deleted (req :post "/auth/account/delete" (form-body {:confirm-delete "DELETE"}) jar)]
-                (is (= 303 (:status deleted)))
+                (is (= 303 (:status deleted))
+                    "Local Account deletion must commit immediately even while AuthProvider is down")
                 (is (= "/auth/account-deleted" (:location deleted)))
                 (is (= 200 (:status (req :get "/auth/account-deleted" nil {}))))
                 (is (= "noindex, nofollow" (:x-robots-tag (req :get "/auth/account-deleted" nil {}))))
                 (is (= 303 (:status (req :get "/account" nil jar))) "Old cookie stops authenticating immediately")
-                (is (some #{old-provider-uid} (local-auth/deleted-user-ids local-provider)))
+                (is (not (some #{old-provider-uid} (local-auth/deleted-user-ids local-provider)))
+                    "External provider user remains pending while AuthProvider delete is failing")
+
+                (local-auth/set-fail-delete! local-provider false)
+                (let [tick-handler (get-in @periodic/periodic-trigger-registry*
+                                           [:user/retry-external-identity-deletions-tick :handler-fn])
+                      tick-res (tick-handler (:tenant-id ctx) (.plusSeconds (Instant/now) 300))]
+                  (events/append (:event-store ctx)
+                                 {:tenant-id (:tenant-id ctx)
+                                  :events (:result/events tick-res)
+                                  :cas (:result/cas tick-res)}))
+                (is (wait-until
+                     #(some #{old-provider-uid} (local-auth/deleted-user-ids local-provider))
+                     8000)
+                    "Post-commit external identity deletion automation completes via periodic retry once AuthProvider recovers")
 
                 (let [re-send (req :post "/auth/otp/send"
                                    (form-body {:email-address "delete-me@example.org" :return-to "/"})
@@ -737,7 +758,9 @@
             (is (= 303 (:status verify-res)))
             (is (= "/" (:location verify-res)))
             (is (= 303 (:status del-res)))
-            (is (= ["stytch-user-1"] @deleted-ids)))
+            (is (= "/auth/account-deleted" (:location del-res)))
+            (is (wait-until #(= ["stytch-user-1"] @deleted-ids) 5000)
+                "Post-commit external identity deletion automation deletes the Stytch user asynchronously"))
           (finally (app/stop system))))
       (finally
         (.stop stub-server 0)

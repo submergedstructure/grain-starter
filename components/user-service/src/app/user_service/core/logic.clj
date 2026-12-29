@@ -51,6 +51,14 @@
      (long override)
      (now))))
 
+(defn now-iso-string
+  "Return the current UTC ISO-8601 timestamp string, honoring an optional :auth/now-sec override in ctx."
+  ([] (str (Instant/now)))
+  ([ctx]
+   (if-let [override (:auth/now-sec ctx)]
+     (str (Instant/ofEpochSecond (long override)))
+     (now-iso-string))))
+
 (defn normalize
   "Validate and canonicalize an email address to lowercase after stripping whitespace."
   [address]
@@ -819,3 +827,83 @@
              :email (or (normalize email) email)
              :return-to safe-target
              :message "Please complete the verification check before requesting a 6-digit code, or continue with Google."}))))))
+
+;; --- Post-Commit External Identity Deletion ---
+
+(defn external-identity-deletion-route
+  "Route :user/deleted (strictly for non-blank :provider-user-id) and :user/external-identity-deleted
+   events into the keyed :user/external-identity-deletions To-Do Read Model by :user-id."
+  [event]
+  (case (:event/type event)
+    :user/deleted
+    (if (and (uuid? (:user-id event))
+             (non-blank-trimmed (:provider-user-id event)))
+      [[(:user-id event) event]]
+      [])
+
+    :user/external-identity-deleted
+    (if (uuid? (:user-id event))
+      [[(:user-id event) event]]
+      [])
+
+    []))
+
+(defn external-identity-deletion-state
+  "Pure keyed read-model reducer for :user/external-identity-deletions."
+  [state event]
+  (case (:event/type event)
+    :user/deleted
+    (when-let [provider-user-id (non-blank-trimmed (:provider-user-id event))]
+      {:user-id (:user-id event)
+       :provider-user-id provider-user-id
+       :cleaned false
+       :requested-at (or (some-> (:event/timestamp event) str)
+                         (now-iso-string))
+       :revision (:event/id event)})
+
+    :user/external-identity-deleted
+    (if state
+      (assoc state
+             :cleaned true
+             :cleaned-at (:cleaned-at event)
+             :revision (:event/id event))
+      {:user-id (:user-id event)
+       :provider-user-id (:provider-user-id event)
+       :cleaned true
+       :requested-at (:cleaned-at event)
+       :cleaned-at (:cleaned-at event)
+       :revision (:event/id event)})
+
+    state))
+
+(defn external-identity-deleted-transition
+  "Build a CAS-guarded command result confirming external AuthProvider identity deletion for a deleted Account."
+  [existing {:keys [provider-user-id cleaned-at]}]
+  (let [user-id (:user-id existing)
+        expected-rev (:revision existing)
+        user-tag [:user user-id]
+        ev (es/->event {:type :user/external-identity-deleted
+                        :tags #{user-tag}
+                        :body {:user-id user-id
+                               :provider-user-id provider-user-id
+                               :cleaned-at cleaned-at}})]
+    {:command-result/events [ev]
+     :command-result/cas {:types events/external-identity-deletion-types
+                          :tags #{user-tag}
+                          :reverse? true
+                          :limit 1
+                          :predicate-fn (fn [history]
+                                          (= expected-rev
+                                             (reduce (fn [_ e] (reduced (:event/id e))) nil history)))}
+     :command/result {:user-id user-id
+                      :provider-user-id provider-user-id
+                      :cleaned true
+                      :cleaned-at cleaned-at}}))
+
+(defn external-identity-deletion-retry-period-tag
+  "Derive a deterministic 5-minute period tag for CAS-guarding external identity deletion retry ticks across nodes."
+  [^Instant tick]
+  (let [bucket (quot (.getEpochSecond tick) 300)]
+    [:external-identity-deletion-retry-period
+     (UUID/nameUUIDFromBytes (.getBytes (str "user-external-identity-deletion-retry-5m:" bucket)
+                                        StandardCharsets/UTF_8))]))

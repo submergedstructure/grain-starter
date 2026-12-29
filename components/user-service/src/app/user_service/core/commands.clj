@@ -92,6 +92,34 @@
       {:cognitect.anomalies/category :cognitect.anomalies/forbidden
        :cognitect.anomalies/message "Sign in to delete your account."})))
 
+(defcommand :user record-external-identity-deleted
+  {:authorized? (constantly false)
+   :grain.event-model/reads #{:user/external-identity-deletions}
+   :grain.event-model/produces #{:user/external-identity-deleted}}
+  "Internal worker command confirming that the external AuthProvider identity for a permanently deleted Account has been removed."
+  [{:keys [command] :as ctx}]
+  (let [user-id (:user-id command)
+        provider-user-id (some-> (:provider-user-id command) str/trim)
+        existing (reads/external-identity-deletion-record ctx user-id)]
+    (cond
+      (nil? existing)
+      {:cognitect.anomalies/category :cognitect.anomalies/not-found
+       :cognitect.anomalies/message "Pending external identity deletion not found."}
+
+      (:cleaned existing)
+      {:cognitect.anomalies/category :cognitect.anomalies/conflict
+       :cognitect.anomalies/message "External identity deletion was already confirmed."}
+
+      (not= provider-user-id (:provider-user-id existing))
+      {:cognitect.anomalies/category :cognitect.anomalies/incorrect
+       :cognitect.anomalies/message "External provider user ID does not match the pending deletion."}
+
+      :else
+      (logic/external-identity-deleted-transition
+       existing
+       {:provider-user-id (:provider-user-id existing)
+        :cleaned-at (logic/now-iso-string ctx)}))))
+
 (defn invoke
   "Process a user-service command with generated command metadata."
   [ctx op payload]
@@ -434,26 +462,30 @@
             :message (logic/oauth-error-message "oauth-invalid" support)}))))))
 
 (defn delete-account!
-  "Synchronously delete the external provider identity first, then permanently delete the account."
+  "Permanently delete the authenticated user's account locally first, revoking all sessions
+   and durably scheduling any linked external AuthProvider identity removal asynchronously."
   [ctx]
   (let [claims (:auth-claims ctx)
         user (when claims (reads/active-account ctx (:email claims)))]
     (if (and user
              (= (:user-id claims) (:user-id user))
              (= (:token-version claims) (:version user)))
-      (let [provider-outcome
-            (try
-              (auth-provider/delete-user! (:auth/provider ctx) (:provider-user-id user))
-              {:ok true}
-              (catch clojure.lang.ExceptionInfo _
-                {:error :unavailable
-                 :message "Could not remove your sign-in identity right now. Your account was not deleted; please try again shortly."}))]
-        (if (:error provider-outcome)
-          provider-outcome
-          (let [res (invoke ctx :user/delete-account {})]
-            (if (:cognitect.anomalies/category res)
-              {:error :unavailable
-               :message "Could not complete account deletion right now. Please try again."}
-              {:ok true :user-id (:user-id user)}))))
+      (let [res (invoke ctx :user/delete-account {})]
+        (cond
+          (= :cognitect.anomalies/forbidden (:cognitect.anomalies/category res))
+          {:error :forbidden
+           :message "Sign in to delete your account."}
+
+          (:cognitect.anomalies/category res)
+          {:error :unavailable
+           :message "Could not complete account deletion right now. Please try again."}
+
+          :else
+          {:ok true :user-id (:user-id user)}))
       {:error :forbidden
        :message "Sign in to delete your account."})))
+
+(defn record-external-identity-deleted!
+  "Internal worker API: confirm external AuthProvider identity removal for a permanently deleted Account."
+  [ctx payload]
+  (invoke ctx :user/record-external-identity-deleted payload))
