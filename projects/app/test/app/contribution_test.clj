@@ -487,6 +487,101 @@
                (boolean (re-find #"(?i)(docs/adr/|shutdown|on disk)" section)))
           "AGENTS.md must summarize the on-disk/shutdown atom state invariant"))))
 
+(deftest clear-grain-issues-stage-prompts-wire-event-modeling-patterns
+  (let [prompts-file (repo-file ".agents/skills/clear-grain-issues/references/stage-prompts.md")
+        content (read-if-exists prompts-file)]
+    (is (.exists prompts-file)
+        ".agents/skills/clear-grain-issues/references/stage-prompts.md must exist")
+    (when content
+      (let [stage-1 (extract-h2-section content #"(?i)^##\s+Stage 1:")
+            stage-3 (extract-h2-section content #"(?i)^##\s+Stage 3:")
+            stage-4 (extract-h2-section content #"(?i)^##\s+Stage 4:")]
+        (testing "Stage 1 (spec-topology) loads event-modeling-patterns and audits topology before finalizing event_model.clj"
+          (is (some? stage-1) "Stage 1 section must exist")
+          (when stage-1
+            (is (str/includes? stage-1 ".agents/skills/event-modeling-patterns/SKILL.md")
+                "Stage 1 must require loading .agents/skills/event-modeling-patterns/SKILL.md")
+            (is (str/includes? stage-1 "event-model-elicit")
+                "Stage 1 must keep event-model-elicit alongside event-modeling-patterns")
+            (is (and (boolean (re-find #"(?i)\bcommand\b" stage-1))
+                     (boolean (re-find #"(?i)\bview\b" stage-1))
+                     (boolean (re-find #"(?i)\bautomation\b" stage-1))
+                     (boolean (re-find #"(?i)\btranslation\b" stage-1))
+                     (boolean (re-find #"(?i)periodic" stage-1)))
+                "Stage 1 must audit Command, View, Automation, Translation, and Periodic Task flows")
+            (is (boolean (re-find #"(?i)to-?do\s+read\s+model" stage-1))
+                "Stage 1 must audit single-owner To-Do Read Models")
+            (is (boolean (re-find #"(?i)disjoint" stage-1))
+                "Stage 1 must audit disjoint triggers/automations")
+            (is (and (boolean (re-find #"(?i)command\s*(?:→|->|calls?)\s*command" stage-1))
+                     (boolean (re-find #"(?i)(?:query|view)\s*(?:→|->|calls?)\s*command" stage-1)))
+                "Stage 1 must audit for zero Command->Command and Query->Command arrows")
+            (is (and (str/includes? stage-1 "emv/connection-grammar")
+                     (boolean (re-find #"(?i)read-model\s*(?:→|->)\s*query\s*(?:→|->)\s*todo-processor" stage-1)))
+                "Stage 1 must enforce emv/connection-grammar (read-model -> query -> todo-processor)")
+            (is (and (boolean (re-find #"(?i)stateless" stage-1))
+                     (boolean (re-find #"(?i)coarse" stage-1))
+                     (str/includes? stage-1 ":result/cas")
+                     (str/includes? stage-1 "defperiodic"))
+                "Stage 1 must enforce stateless coarse-cadence :result/cas defperiodic triggers")))
+
+        (testing "Stage 3 (implement) loads event-modeling-patterns alongside grain-service"
+          (is (some? stage-3) "Stage 3 section must exist")
+          (when stage-3
+            (is (str/includes? stage-3 ".agents/skills/event-modeling-patterns/SKILL.md")
+                "Stage 3 must require loading .agents/skills/event-modeling-patterns/SKILL.md")
+            (is (str/includes? stage-3 "grain-service")
+                "Stage 3 must keep grain-service alongside event-modeling-patterns")
+            (is (and (str/includes? stage-3 "defquery")
+                     (str/includes? stage-3 "defcommand")
+                     (str/includes? stage-3 "defprocessor")
+                     (str/includes? stage-3 ":result/effect")
+                     (str/includes? stage-3 ":result/checkpoint")
+                     (str/includes? stage-3 "defperiodic")
+                     (str/includes? stage-3 ":result/cas"))
+                "Stage 3 must enforce read-only defquery, pure defcommand, :result/effect + :result/checkpoint on defprocessor, and :result/cas on defperiodic")
+            (is (and (str/includes? stage-3 ":result/events")
+                     (str/includes? stage-3 "::anom/busy")
+                     (boolean (re-find #"(?i)(silent\w*\s+(?:catch|swallow)|catch\s+exception|swallow\w*\s+exceptions?)" stage-3)))
+                "Stage 3 must enforce all 3 processor shapes (pure :result/events, checked internal dispatch with ::anom/busy propagation, and :result/effect + :result/checkpoint without silent exception swallowing)")
+            (is (and (boolean (re-find #"(?i)stateless" stage-3))
+                     (boolean (re-find #"\[tenant-id\s+tick\]" stage-3))
+                     (boolean (re-find #"(?i)coarse" stage-3)))
+                "Stage 3 must enforce stateless coarse-cadence [tenant-id tick] :result/cas defperiodic triggers")
+            (is (not (re-find #"(?i)emit(?:ting)?\s+zero\s+events\s+when\s+idle" stage-3))
+                "Stage 3 must not mandate blanket 'emitting zero events when idle' on defperiodic triggers")))
+
+        (testing "Stage 4 (validate-witness) adds event-modeling-patterns to both checklist and checks[] JSON schema"
+          (is (some? stage-4) "Stage 4 section must exist")
+          (when stage-4
+            (let [[checklist-part schema-part] (str/split stage-4 #"### Output JSON Schema" 2)]
+              (is (some? schema-part) "Stage 4 must include ### Output JSON Schema")
+              (is (str/includes? checklist-part ".agents/skills/event-modeling-patterns/SKILL.md")
+                  "Stage 4 checklist must reference .agents/skills/event-modeling-patterns/SKILL.md")
+              (is (str/includes? checklist-part "event-modeling-patterns")
+                  "Stage 4 checklist must include an explicit event-modeling-patterns check")
+              (is (and (str/includes? checklist-part "topology_drift")
+                       (str/includes? checklist-part "code_bug"))
+                  "Stage 4 event-modeling-patterns check must fail with topology_drift or code_bug on violations")
+              (is (and (str/includes? checklist-part "emv/connection-grammar")
+                       (boolean (re-find #"(?i)read-model\s*(?:→|->)\s*query\s*(?:→|->)\s*todo-processor" checklist-part)))
+                  "Stage 4 checklist must enforce emv/connection-grammar (read-model -> query -> todo-processor)")
+              (is (and (str/includes? checklist-part ":result/events")
+                       (str/includes? checklist-part "::anom/busy")
+                       (boolean (re-find #"(?i)(silent\w*\s+(?:catch|swallow)|catch\s+exception|swallow\w*\s+exceptions?)" checklist-part)))
+                  "Stage 4 checklist must enforce all 3 processor shapes (:result/events, ::anom/busy propagation, and :result/effect without silent exception swallowing)")
+              (is (and (boolean (re-find #"(?i)stateless" checklist-part))
+                       (boolean (re-find #"(?i)coarse" checklist-part))
+                       (str/includes? checklist-part ":result/cas"))
+                  "Stage 4 checklist must enforce stateless coarse-cadence :result/cas defperiodic triggers")
+              (is (not (re-find #"(?i)emit(?:ting)?\s+zero\s+events\s+when\s+idle" checklist-part))
+                  "Stage 4 checklist must not mandate blanket 'emitting zero events when idle' on defperiodic triggers")
+              (is (boolean (re-find #"(?i)external\s+event\s*/\s*webhook\s*(?:→|->)\s*translator\s*(?:→|->)\s*command\s*(?:→|->)\s*internal\s+event" checklist-part))
+                  "Stage 4 checklist must enforce External Event/Webhook -> Translator -> Command -> Internal Event")
+              (when schema-part
+                (is (boolean (re-find #"\"name\":\s*\"[^\"]*\bevent-modeling-patterns\b[^\"]*\"" schema-part))
+                    "Stage 4 Output JSON Schema checks[].name enum must include event-modeling-patterns")))))))))
+
 (deftest vendored-upstream-skills-stay-isolated-from-repo-event-modeling-patterns
   (let [upstream-skills ["grain"
                          "grain-command-handler"

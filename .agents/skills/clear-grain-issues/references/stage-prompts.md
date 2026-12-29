@@ -66,7 +66,7 @@ Formalize the issue's Product Feature Brief into `app.allium` and the owning Gra
    `gh issue view <N> -R "<REPO>" --comments`
    Read `## Outcome & User Value`, `## Actors & Desired Journeys`, `## Scope & Explicit Non-Goals`, `## Context & Settled Decisions`, `## Planned Documentation Changes (Apply During Implementation)`, any optional `## Planned Roadmap Update (Apply When Shipped)` (only if the app defines a public roadmap contract in `app.allium`), and `## Deferred to Grain`. Use any planned canonical vocabulary (`GLOSSARY.md`) and product trade-offs (`docs/adr/`) from the brief when authoring `app.allium` (deferring the actual documentation file writes to Stage 3).
 3. Read `AGENTS.md`, `app.allium`, `GLOSSARY.md` (if present), `docs/adr/` (if referenced), `scripts/lint_service_components.bb`, and the affected service interfaces & `event_model.clj` files.
-4. Load and follow `.agents/skills/grain/SKILL.md`, `elicit` / `tend`, `decide-new-or-existing-service`, `event-model-elicit` / `event-model-tend`, and `event-model`.
+4. Load and follow `.agents/skills/grain/SKILL.md`, `.agents/skills/event-modeling-patterns/SKILL.md`, `elicit` / `tend`, `decide-new-or-existing-service`, `event-model-elicit` / `event-model-tend`, and `event-model`. Before finalizing `event_model.clj`, audit every new or modified Command, View, Automation, Translation, and Periodic Task flow against `emv/connection-grammar` (`read-model -> query -> todo-processor` for Automations), single-owner To-Do Read Models, disjoint triggers/automations, stateless coarse-cadence `:result/cas` `defperiodic` triggers, `External Event/Webhook → Translator → Command → Internal Event` for inbound Translation, and zero Command→Command and Query→Command arrows.
 5. **HITL check before editing:** If service ownership is unclear (`decide-new-or-existing-service` → `BLOCKED`), or if a blocking behavioural ambiguity reshapes the spec, stop immediately and return `status: "needs_hitl"` with numbered questions and `➡️` recommendations.
 6. Update `app.allium` (keep strictly one `.allium` file at repo root) and update the owning service's `event_model.clj` (plus any named schema/declaration stubs strictly required for topology validity, or note pending runtime declarations for Stage 3). Do NOT write tests or implement handlers/views yet.
 7. Run deterministic checks:
@@ -204,7 +204,7 @@ Implement the Grain service schemas, events, commands, read models, queries, pro
 
 ### Required Steps
 1. Read `<ORCH_DIR>/stage-1-spec.json` and `<ORCH_DIR>/stage-2-tests.json`, plus the GitHub issue brief (`gh issue view <N> -R "<REPO>" --comments`) and `app.allium` diff.
-2. Read `AGENTS.md` and the relevant `.agents/skills/grain-service/SKILL.md` + `grain-*` skills (`grain-schema`, `grain-event`, `grain-command-handler`, `grain-read-model`, `grain-query-handler`, `grain-todo-processor`, `grain-periodic-task`, `grain-view`, `grain-ui-component`).
+2. Read `AGENTS.md`, `.agents/skills/event-modeling-patterns/SKILL.md`, and the relevant `.agents/skills/grain-service/SKILL.md` + `grain-*` skills (`grain-schema`, `grain-event`, `grain-command-handler`, `grain-read-model`, `grain-query-handler`, `grain-todo-processor`, `grain-periodic-task`, `grain-view`, `grain-ui-component`). Enforce strictly read-only `defquery`, pure `defcommand` (no Command→Command, no raw `es/append`, no irreversible pre-commit external mutations without durable cleanup), explicit To-Do Read Models/Queries on `defprocessor` (never `:reads #{}`) using Grain's three processor shapes — pure `:result/events`, checked internal command dispatch propagating `::anom/busy` (never checkpointing `:busy` or silently dropping anomalies), or external I/O via `:result/effect` + `:result/checkpoint` (`:result/on-success`/`:result/on-failure`, never silently swallowing exceptions inside `:result/effect`) — and disjoint, pure stateless `[tenant-id tick]` `:result/cas` `defperiodic` triggers at coarse cadences (reserving ADR-backed idle guards strictly for high-frequency external polling).
 3. Implement the production code in the owning service(s) to make every test in `stage-2-tests.json` pass, and apply every item in the issue brief's `## Planned Documentation Changes (Apply During Implementation)` section (updating/creating `GLOSSARY.md`, writing any planned `docs/adr/NNNN-<slug>.md` with the next sequential `NNNN` prefix and deleting any superseded ADR file, and applying any other listed doc updates per `.agents/skills/grill-me-with-docs/references/domain-modeling.md`).
    - **ANTI-CHEAT RULE (STRICT):** Do NOT edit or weaken any test file listed in `stage-2-tests.json`. Stage 4 Witness verifies every SHA-256 hash. If a Stage 2 test is genuinely wrong because of a spec bug or invalid assumption, STOP and return `"status": "spec_revision_needed"` explaining why.
 4. **Base-change gate (`bases/`):** If any file under `bases/` must change, load and follow `.agents/skills/reconsider-base-change/SKILL.md`:
@@ -284,7 +284,7 @@ You are an **independent witness and validator — NOT a fixer**.
 1. **Read evidence & issue brief:**
    - Fetch the issue brief: `gh issue view <N> -R "<REPO>" --comments`
    - Read `<ORCH_DIR>/stage-1-spec.json`, `<ORCH_DIR>/stage-2-tests.json`, and `<ORCH_DIR>/stage-3-impl.json`.
-   - Load `.agents/skills/weed/SKILL.md`, `.agents/skills/event-model-weed/SKILL.md`, `.agents/skills/event-model/SKILL.md`, and `.agents/skills/witness/SKILL.md`.
+   - Load `.agents/skills/event-modeling-patterns/SKILL.md`, `.agents/skills/weed/SKILL.md`, `.agents/skills/event-model-weed/SKILL.md`, `.agents/skills/event-model/SKILL.md`, and `.agents/skills/witness/SKILL.md`.
 2. **Issue scope audit (against brief):**
    - Check every bullet under `## Scope & Explicit Non-Goals` → **In scope for this step** and `## Actors & Desired Journeys`: verify it is genuinely specified, tested, and implemented.
    - Check `## Planned Documentation Changes (Apply During Implementation)`: verify every planned `GLOSSARY.md` entry, `docs/adr/NNNN-<slug>.md` addition/supersession, and any other listed doc update was applied accurately in the worktree (flag missing or divergent doc updates as `scope_gap` routed to `stage_3_implement`).
@@ -298,12 +298,15 @@ You are an **independent witness and validator — NOT a fixer**.
    - Run `allium check app.allium` and `allium analyse app.allium`.
    - Audit `app.allium` ↔ code alignment (`weed`) on the touched declarations and behaviours.
    - Run live Event Model verification & Allium spec-composition check (`emv/verify-event-model!`, `emv/event-model-coverage`, `tools/validate-spec-composition`) against the worktree.
-5. **Repository lints & base-change gate:**
+5. **Event Modeling patterns audit (`event-modeling-patterns`):**
+   - Independently audit all touched `event_model.clj` and production code diffs against `.agents/skills/event-modeling-patterns/SKILL.md` (Command, View, Automation, Translation, Periodic Task, and *"What is left on disk after a shutdown?"* invariants: no Command→Command or Query→Command arrows, no raw `es/append` bypasses or irreversible pre-commit external mutations without durable cleanup, read-only `defquery`, `emv/connection-grammar` enforcing `read-model -> query -> todo-processor` with single-owner To-Do Read Models and no `:reads #{}`, all three `defprocessor` shapes — pure `:result/events`, checked internal command dispatch propagating `::anom/busy`, and external I/O `:result/effect` + `:result/checkpoint` without silently swallowing exceptions or dropping anomalies — disjoint, pure stateless coarse-cadence `:result/cas` `defperiodic` triggers with ADR-backed idle guards reserved strictly for high-frequency polling, inbound Translation as `External Event/Webhook → Translator → Command → Internal Event`, and no unjustified mutable `atom` state).
+   - Fail with `topology_drift` (routing `stage_1_spec_topology`) on topology/arrow/ownership violations or `code_bug` (routing `stage_3_implement`) on handler/implementation violations.
+6. **Repository lints & base-change gate:**
    - Run `./scripts/lint.sh`, `clojure -M:poly check`, and `clj-kondo --lint bases components projects development`.
    - Check `git -C "<WORKTREE_PATH>" diff <BASE_SHA> -- bases/` (plus untracked files under `bases/`). If any `bases/` path changed, verify `bb scripts/lint_base_changes.bb check "<WORKTREE_PATH>"` passes — if unapproved, flag `hitl_required` (`base_change_approval`).
-6. **Deterministic test execution:**
+7. **Deterministic test execution:**
    - Independently re-run the affected Polylith suites (and browser/WebMCP tests if UI/view/dialog files changed) and verify exit code `0` and actual assertion counts.
-7. Write `<ORCH_DIR>/stage-4-witness.json` and return ONLY that JSON object in your final message.
+8. Write `<ORCH_DIR>/stage-4-witness.json` and return ONLY that JSON object in your final message.
 
 ### Guardrails
 <Insert Universal Subagent Guardrails (Stages 1–4)>
@@ -316,7 +319,7 @@ You are an **independent witness and validator — NOT a fixer**.
   "verdict": "PASS | FAIL | INCONCLUSIVE | NEEDS_HITL",
   "checks": [
     {
-      "name": "issue-scope | test-hashes | red-before-green | allium-check-analyse | weed-alignment | event-model-composition | repo-lints | base-change-gate | poly-tests",
+      "name": "issue-scope | test-hashes | red-before-green | allium-check-analyse | weed-alignment | event-model-composition | event-modeling-patterns | repo-lints | base-change-gate | poly-tests",
       "result": "pass | fail | skipped",
       "ground_truth": "<exit code, hash status, assertion counts, or exact finding>"
     }
