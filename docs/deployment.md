@@ -57,6 +57,8 @@ fly certs show app.example.com
 
 Because SQLite is single-writer, `[deploy] strategy = "immediate"` keeps a single machine mounted to the persistent volume and sends `SIGTERM` on deploy so Jetty drains requests and Litestream flushes pending WAL frames before the new release starts.
 
+JVM memory is bounded inside the 2 GB container (`-Xms256m -Xmx1024m -XX:MaxMetaspaceSize=256m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError`), leaving headroom for SQLite, the disposable LMDB read-model cache (`CACHE_MAP_SIZE_MB=512`, which reserves virtual address space where only written pages consume RSS/tmpfs), Litestream (~20–40 MB), and OS page cache. The Fly.io HTTP health check uses `grace_period = "150s"` to give safe headroom for cold-boot LMDB replay before `/healthcheck` opens.
+
 ## 3. Configure Off-Box S3 / Cloudflare R2 Backups (Litestream)
 
 [deploy/litestream.yml](../deploy/litestream.yml) streams SQLite WAL frames every 10 seconds, takes full snapshots every 24 hours, retains 30 days (`720h`) of point-in-time recovery history, and validates remote replicas daily.

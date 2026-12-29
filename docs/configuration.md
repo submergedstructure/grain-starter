@@ -10,7 +10,7 @@ Grain Starter reads its packaged defaults through `yogthos/config`. To override 
 | `:webserver/http-host` | `WEBSERVER__HTTP_HOST` | `"127.0.0.1"` | Bind address (`0.0.0.0` in containers). |
 | `:webserver/http-port` | `WEBSERVER__HTTP_PORT` | `8080` | HTTP listen port. |
 | `:nrepl-port` | `NREPL_PORT` | `nil` | Optional loopback-only nREPL port for development. |
-| `:cache-map-size-mb` | `CACHE_MAP_SIZE_MB` | `64` | Disposable LMDB read-model cache size in MB (`256` recommended in production). |
+| `:cache-map-size-mb` | `CACHE_MAP_SIZE_MB` | `512` | Disposable LMDB read-model cache map size in MiB (virtual address space; only written pages consume RSS/tmpfs). |
 | `:ui/asset-root` | `UI__ASSET_ROOT` | `"/assets"` | Public URL prefix for static UI assets and edge-cache matching. |
 | `:tenant-id` | `TENANT_ID` | `00000000-0000-0000-0000-000000000000` | Application tenant UUID (cannot be the Grain control-plane tenant ID). |
 | `:event-store-conn/type` | `EVENT_STORE_CONN__TYPE` | `:sqlite` | `:sqlite` or `:postgres`. |

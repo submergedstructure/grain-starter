@@ -15,7 +15,7 @@ kill_timeout = "15s"
   WEBSERVER__HTTP_PORT = "8080"
   EVENT_STORE_CONN__TYPE = "sqlite"
   EVENT_STORE_CONN__DATABASE_FILE = "/data/events.sqlite"
-  CACHE_MAP_SIZE_MB = "256"
+  CACHE_MAP_SIZE_MB = "512"
   BACKUP_MODE = "litestream"
   BACKUP_S3_PATH = "my-grain-app/events.sqlite"
   BACKUP_S3_REGION = "auto"
@@ -44,7 +44,7 @@ kill_timeout = "15s"
     soft_limit = 400
 
   [[http_service.checks]]
-    grace_period = "60s"
+    grace_period = "150s"
     interval = "15s"
     method = "GET"
     timeout = "5s"
