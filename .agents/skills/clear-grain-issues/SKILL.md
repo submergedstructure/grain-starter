@@ -1,18 +1,22 @@
 ---
 name: clear-grain-issues
 description: >-
-  Orchestrate clearing open grain:feature GitHub issues in the current
-  repository in dependency order using parallel isolated git worktrees and
-  fresh-context staged subagents (spec/topology, test propagation,
-  implementation, independent validation/witness, and sequential merge/post-merge
-  verification), while recording and releasing task ownership on GitHub, pushing
-  verified merges and closing issues from the orchestrator, and optionally
-  synchronizing a public roadmap only when app.allium defines one.
+  Orchestrate clearing open grain:feature GitHub issues (which specify pure
+  product behaviour only) in dependency order and converting that behaviour into
+  implementations built with the Event Modeling paradigm, using parallel
+  isolated git worktrees and fresh-context staged subagents (spec/topology, test
+  propagation, implementation, independent validation/witness, and sequential
+  merge/post-merge verification), while recording and releasing task ownership
+  on GitHub, pushing verified merges and closing issues from the orchestrator,
+  and optionally synchronizing a public roadmap only when app.allium defines
+  one.
 ---
 
 # Clear Grain Issues (Staged Subagent Orchestrator)
 
-Clear open `grain:feature` issues in the current repository (`<owner>/<repo>`) in dependency order — running unblocked issues in **parallel** across isolated git worktrees, splitting each issue's lifecycle into **five fresh-context subagent stages** (four per-issue worktree stages plus a sequential `merge-verify` subagent on `main`) to eliminate context rot, tracking active **task ownership directly on GitHub issues**, and keeping the **orchestrator** solely responsible for scheduling, FIFO merge-queue locking, HITL routing, pushing verified merges to `origin/main`, and closing issues.
+Clear open `grain:feature` issues in the current repository (`<owner>/<repo>`) in dependency order, **converting purely behavioural GitHub issues into implementations built with the Event Modeling paradigm**. Every `grain:feature` issue is intentionally written strictly in product/behavioural terms (outcomes, actors, journeys, scope, and non-goals — with zero Grain or Event Modeling architecture prescribed); this skill's core job is to translate that behaviour first into formal Allium behaviour (`app.allium`) and then into an Event Modeled Grain topology and implementation (Commands, Events, Read Models/Views, Automations, Translations, and durable Event Store state per [event-modeling-patterns](../event-modeling-patterns/SKILL.md)).
+
+Run unblocked issues in **parallel** across isolated git worktrees, splitting each issue's lifecycle into **five fresh-context subagent stages** (four per-issue worktree stages plus a sequential `merge-verify` subagent on `main`) to eliminate context rot, tracking active **task ownership directly on GitHub issues**, and keeping the **orchestrator** solely responsible for scheduling, FIFO merge-queue locking, HITL routing, pushing verified merges to `origin/main`, and closing issues.
 
 ## Architecture & Role Split
 
@@ -39,6 +43,7 @@ Orchestrator (root checkout on `main`, thin context)
 
 ## Hard Boundaries
 
+- **Behaviour-only issues → Event Modeling paradigm implementation:** Treat every `grain:feature` GitHub issue as a pure behavioural specification — never expect the issue to name commands, events, read models, queries, processors, periodic tasks, or translators, and never pause for HITL to ask how to structure Event Modeling internals. The pipeline's mission is converting that behaviour into `app.allium` plus a faithful Event Modeled Grain implementation (Command, View, Automation, Translation, and Event Store durability per [event-modeling-patterns](../event-modeling-patterns/SKILL.md)), reserving HITL strictly for genuine product/behavioural ambiguity, unclear service ownership (`decide-new-or-existing-service`), or `bases/` changes (`reconsider-base-change`).
 - **Keep the orchestrator thin:** Hold only the issue queue table, FIFO merge queue, active `task_id` / worktree coordinates, and compact JSON stage handoffs. Do **not** read service implementation files, run feature implementation, run `git merge` / conflict resolution, or run test/lint suites (`clojure -M:poly test`, `./scripts/lint.sh`, etc.) inline in the orchestrator context.
 - **One fresh subagent per stage (anti-context-rot):** Never run multiple stages in a single worker context, and never reuse an old stage subagent for a new stage, merge, or review. Every stage (Stages 1–5) and every repair retry launches a **new** fresh-context subagent reading shared state from disk (`<ORCH_DIR>/stage-*.json` and the repo/worktree files).
 - **Single-writer lock on `main`:** Run at most **one** Stage 5 (`merge-verify`) subagent (or `post-merge-witness` subagent) against the root checkout (`main`) at a time. Other issues reaching Stage 4 `PASS` wait in the orchestrator's FIFO merge queue (`merge-queued`) while Stages 1–4 for other issues keep running concurrently in their isolated worktrees.

@@ -54,7 +54,9 @@ Include this block verbatim in every Stage 5 prompt:
 You are executing **Stage 1 (`spec-topology`)** for `<REPO>` issue **#<N>: <TITLE>** (<URL>).
 
 ### Objective
-Formalize the issue's Product Feature Brief into `app.allium` and the owning Grain service's `event_model.clj` (without writing tests or production handler implementations yet).
+The GitHub issue is intentionally **purely about behaviour** (product outcomes, actors, journeys, scope, and non-goals — deliberately free of Grain or Event Modeling architecture). Your job is to convert that pure behavioural brief into:
+1. Formal behavioural obligations in `app.allium`, and
+2. An **Event Modeled** service topology in the owning Grain service's `event_model.clj` (mapping every behavioural journey onto the Event Modeling paradigm: Commands, Events, Read Models/Views, Automations/To-Do Processors/Periodic Tasks, Translations, and durable Event Store state) — without writing tests or production handler implementations yet.
 
 ### Required Steps
 1. Discover your worktree coordinates first:
@@ -67,7 +69,7 @@ Formalize the issue's Product Feature Brief into `app.allium` and the owning Gra
    Read `## Outcome & User Value`, `## Actors & Desired Journeys`, `## Scope & Explicit Non-Goals`, `## Context & Settled Decisions`, `## Planned Documentation Changes (Apply During Implementation)`, any optional `## Planned Roadmap Update (Apply When Shipped)` (only if the app defines a public roadmap contract in `app.allium`), and `## Deferred to Grain`. Use any planned canonical vocabulary (`GLOSSARY.md`) and product trade-offs (`docs/adr/`) from the brief when authoring `app.allium` (deferring the actual documentation file writes to Stage 3).
 3. Read `AGENTS.md`, `app.allium`, `GLOSSARY.md` (if present), `docs/adr/` (if referenced), `scripts/lint_service_components.bb`, and the affected service interfaces & `event_model.clj` files.
 4. Load and follow `.agents/skills/grain/SKILL.md`, `.agents/skills/event-modeling-patterns/SKILL.md`, `elicit` / `tend`, `decide-new-or-existing-service`, `event-model-elicit` / `event-model-tend`, and `event-model`. Before finalizing `event_model.clj`, audit every new or modified Command, View, Automation, Translation, and Periodic Task flow against `emv/connection-grammar` (`read-model -> query -> todo-processor` for Automations), single-owner To-Do Read Models, disjoint triggers/automations, stateless coarse-cadence `:result/cas` `defperiodic` triggers, `External Event/Webhook → Translator → Command → Internal Event` for inbound Translation, and zero Command→Command and Query→Command arrows.
-5. **HITL check before editing:** If service ownership is unclear (`decide-new-or-existing-service` → `BLOCKED`), or if a blocking behavioural ambiguity reshapes the spec, stop immediately and return `status: "needs_hitl"` with numbered questions and `➡️` recommendations.
+5. **HITL check before editing:** Do **not** treat the absence of commands, events, read models, processors, or architecture in the GitHub issue as missing specification — translating pure behaviour into the Event Modeling paradigm is your responsibility. Stop and return `status: "needs_hitl"` with numbered questions and `➡️` recommendations ONLY if service ownership is unclear (`decide-new-or-existing-service` → `BLOCKED`) or a genuine product/behavioural ambiguity reshapes `app.allium`.
 6. Update `app.allium` (keep strictly one `.allium` file at repo root) and update the owning service's `event_model.clj` (plus any named schema/declaration stubs strictly required for topology validity, or note pending runtime declarations for Stage 3). Do NOT write tests or implement handlers/views yet.
 7. Run deterministic checks:
    - `allium check app.allium`
@@ -200,7 +202,7 @@ You are executing **Stage 3 (`implement`)** for `<REPO>` issue **#<N>: <TITLE>**
 - Run every command inside `<WORKTREE_PATH>` (`cd "<WORKTREE_PATH>"`). Never touch the root checkout.
 
 ### Objective
-Implement the Grain service schemas, events, commands, read models, queries, processors, periodic tasks, views, and UI components so all Stage 2 tests, Allium checks, Event Model checks, and repo lints pass — WITHOUT weakening or editing hashed Stage 2 test files.
+Realize the issue's pure behavioural brief using the **Event Modeling paradigm**: implement the Grain service schemas, events, commands, read models, queries, processors, periodic tasks, views, and UI components matching `app.allium` and `event_model.clj` so all Stage 2 tests, Allium checks, Event Model checks, and repo lints pass — WITHOUT weakening or editing hashed Stage 2 test files, and WITHOUT taking imperative/CRUD/in-memory shortcuts just because the GitHub issue was written purely in behavioural terms.
 
 ### Required Steps
 1. Read `<ORCH_DIR>/stage-1-spec.json` and `<ORCH_DIR>/stage-2-tests.json`, plus the GitHub issue brief (`gh issue view <N> -R "<REPO>" --comments`) and `app.allium` diff.
@@ -298,8 +300,8 @@ You are an **independent witness and validator — NOT a fixer**.
    - Run `allium check app.allium` and `allium analyse app.allium`.
    - Audit `app.allium` ↔ code alignment (`weed`) on the touched declarations and behaviours.
    - Run live Event Model verification & Allium spec-composition check (`emv/verify-event-model!`, `emv/event-model-coverage`, `tools/validate-spec-composition`) against the worktree.
-5. **Event Modeling patterns audit (`event-modeling-patterns`):**
-   - Independently audit all touched `event_model.clj` and production code diffs against `.agents/skills/event-modeling-patterns/SKILL.md` (Command, View, Automation, Translation, Periodic Task, and *"What is left on disk after a shutdown?"* invariants: no Command→Command or Query→Command arrows, no raw `es/append` bypasses or irreversible pre-commit external mutations without durable cleanup, read-only `defquery`, `emv/connection-grammar` enforcing `read-model -> query -> todo-processor` with single-owner To-Do Read Models and no `:reads #{}`, all three `defprocessor` shapes — pure `:result/events`, checked internal command dispatch propagating `::anom/busy`, and external I/O `:result/effect` + `:result/checkpoint` without silently swallowing exceptions or dropping anomalies — disjoint, pure stateless coarse-cadence `:result/cas` `defperiodic` triggers with ADR-backed idle guards reserved strictly for high-frequency polling, inbound Translation as `External Event/Webhook → Translator → Command → Internal Event`, and no unjustified mutable `atom` state).
+5. **Event Modeling paradigm audit (`event-modeling-patterns`):**
+   - Remember that the GitHub issue specifies *what* behaviour must hold while the Event Modeling paradigm dictates *how* it must be realized in Grain. Independently audit all touched `event_model.clj` and production code diffs against `.agents/skills/event-modeling-patterns/SKILL.md` to confirm the pure-behaviour requirements were faithfully converted into Event Modeling patterns rather than imperative/CRUD/in-memory shortcuts (Command, View, Automation, Translation, Periodic Task, and *"What is left on disk after a shutdown?"* invariants: no Command→Command or Query→Command arrows, no raw `es/append` bypasses or irreversible pre-commit external mutations without durable cleanup, read-only `defquery`, `emv/connection-grammar` enforcing `read-model -> query -> todo-processor` with single-owner To-Do Read Models and no `:reads #{}`, all three `defprocessor` shapes — pure `:result/events`, checked internal command dispatch propagating `::anom/busy`, and external I/O `:result/effect` + `:result/checkpoint` without silently swallowing exceptions or dropping anomalies — disjoint, pure stateless coarse-cadence `:result/cas` `defperiodic` triggers with ADR-backed idle guards reserved strictly for high-frequency polling, inbound Translation as `External Event/Webhook → Translator → Command → Internal Event`, and no unjustified mutable `atom` state).
    - Fail with `topology_drift` (routing `stage_1_spec_topology`) on topology/arrow/ownership violations or `code_bug` (routing `stage_3_implement`) on handler/implementation violations.
 6. **Repository lints & base-change gate:**
    - Run `./scripts/lint.sh`, `clojure -M:poly check`, and `clj-kondo --lint bases components projects development`.
@@ -468,7 +470,7 @@ Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRA
   2. Inspect `git -C "<ROOT_PATH>" diff <main_before_merge>..<merge_sha>` and verify:
      - Neither issue `#<N>`'s behaviour nor any previously merged feature on `main` was silently dropped during conflict resolution.
      - No Stage 2 hashed test file was weakened or tampered with during conflict resolution.
-     - `app.allium` ↔ code alignment (`weed`), live Event Model verification & spec composition (`event-model-weed`), `./scripts/lint.sh`, `clojure -M:poly check`, `clj-kondo`, and the affected/full Polylith tests hold on `<ROOT_PATH>`.
+     - `app.allium` ↔ code alignment (`weed`), live Event Model verification & spec composition (`event-model-weed`), `.agents/skills/event-modeling-patterns/SKILL.md` invariants (Command, View, Automation, Translation, and Event Store durability), `./scripts/lint.sh`, `clojure -M:poly check`, `clj-kondo`, and the affected/full Polylith tests hold on `<ROOT_PATH>`.
   3. Write `<ORCH_DIR>/stage-5-witness.json` using the exact Stage 4 `validate-witness` JSON schema (with `"stage": "post-merge-witness"` and `"record_path": "<ORCH_DIR>/stage-5-witness.json"`) and return ONLY that JSON object.
 
 ---
