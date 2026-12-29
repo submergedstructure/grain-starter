@@ -1,10 +1,11 @@
 ---
 name: clj-nrepl
 description: >-
-  Workflow-first, MCP-agnostic REPL-driven development for JVM Clojure and
-  shadow-cljs ClojureScript in Grain Starter — discover running nREPL servers
-  via .nrepl-port or .shadow-cljs/nrepl.port, evaluate and inspect before
-  editing, reload only edited namespaces, restart on Grain registration or
+  Workflow-first, Babashka-first and MCP-agnostic REPL-driven development for
+  JVM Clojure and shadow-cljs ClojureScript in Grain Starter — discover
+  worktree-local nREPL servers via bb scripts/nrepl.bb (.nrepl-port /
+  projects/app/.nrepl-port) or .shadow-cljs/nrepl.port, run safe stateless
+  evaluations, reload only edited namespaces, restart on Grain registration or
   routing changes, and finish with cold Polylith and cljs:release verification.
 ---
 
@@ -13,19 +14,38 @@ description: >-
 
 # Clojure & ClojureScript nREPL Workflow for Grain Starter
 
-Use a live REPL to test hypotheses, inspect values, and shape changes before writing files. This skill is **workflow-first and MCP-agnostic**: use whichever nREPL MCP server is connected in your environment first, and fall back cleanly to Polylith and `shadow-cljs` CLI commands when no nREPL MCP tool is available.
+Use a live REPL to test hypotheses, inspect values, and shape changes before writing files. This skill is **workflow-first, Babashka-first, and MCP-agnostic**: use `bb scripts/nrepl.bb` as the primary agent and CLI path to discover and evaluate against a worktree-local JVM nREPL (or plain `bb repl --connect` for quick human one-liners), treat an already-connected nREPL MCP server as an optional accelerator, and fall back cleanly to cold Polylith and `shadow-cljs` CLI commands when no live REPL is running.
 
 ---
 
 ## 1. Connect or Choose a Fallback
 
-### Primary path: connected nREPL MCP
-When an nREPL MCP tool is available in your session, keep one persistent connection per runtime (JVM Clojure or `shadow-cljs`). Vars, loaded namespaces, and evaluation results (`*1`, `*2`, `*3`, `*e`) persist across calls with zero JVM startup cost.
+### Primary path: Babashka `.nrepl-port` helper (`bb scripts/nrepl.bb`)
+Use `bb scripts/nrepl.bb` (backed by Babashka's built-in `nrepl.core` with zero external dependencies) as the primary agent and CLI path for JVM Clojure nREPL discovery and evaluation:
 
-Always cap output when printing collections (`(set! *print-length* 100)` / `(set! *print-level* 20)` or bounded `take`/`count`) so lazy sequences never hang an evaluation.
+```sh
+# 1. Discover worktree-local live/stale/missing targets (strictly read-only)
+bb scripts/nrepl.bb discover
 
-### Concrete CLI fallbacks (no nREPL MCP connected)
-When no nREPL MCP server is attached:
+# 2. Evaluate inline or multi-line stdin/heredoc forms in a fresh stateless session
+bb scripts/nrepl.bb eval -e "(+ 1 2)"
+bb scripts/nrepl.bb eval --stdin <<'EOF'
+(require 'app.user-service.core.logic)
+(app.user-service.core.logic/normalize-email " Alice@Example.com ")
+EOF
+```
+
+- **Safe stateless sessions:** Each `bb scripts/nrepl.bb eval` call opens a fresh stateless nREPL session with thread-local `*print-length*` (`100`) and `*print-level*` (`20`) bindings (never mutating JVM globals), a default output cap (`--max-output-chars 16000`), and a default timeout (`--timeout-ms 10000`, all overridable via opt-in flags).
+- **Immediate structured errors:** Runtime exceptions, syntax errors, and timeouts exit non-zero and print structured diagnostics (exception class, message, `ex-data`, root cause, and trimmed stack trace) directly to stderr without interning error globals.
+- **Quick human one-liners (`bb repl --connect`):** Contributors on Babashka `>= 1.13.232` can also use `bb repl --connect <port> -e '(+ 1 2)'` (or `bb repl --connect -e '...'` in the repo root) for quick ad-hoc one-line evaluations. `bb scripts/nrepl.bb` uses built-in `nrepl.core` so it works across recent Babashka releases and adds worktree boundary safety, multi-target disambiguation, bounded printing, timeouts, and structured error formatting.
+
+### Optional accelerator: connected nREPL MCP or editor client
+When an editor client (CIDER, Calva, Conjure) or an optional connected nREPL MCP server is already attached to a running JVM, you may use its persistent session directly. **Keep REPL lifecycle outside MCP** — never rely on an MCP server to auto-start, supervise, or restart JVMs. Keeping lifecycle outside any MCP server keeps worktree boundaries explicit, avoids hidden background processes, and ensures editor, Babashka, and agent clients share the exact same intentionally started JVM.
+
+In persistent sessions (editor or optional nREPL MCP), `*1`, `*2`, `*3`, and `*e` persist across calls; cap collection printing (`(set! *print-length* 100)` / `(set! *print-level* 20)` or bounded `take`/`count`) so lazy sequences never hang an evaluation.
+
+### Concrete CLI fallbacks (no live REPL running)
+When no JVM nREPL is listening (and you do not need to start one):
 - **JVM Clojure / Polylith fallback:** Run targeted brick or project tests directly via Polylith (`clojure -M:poly test brick:<brick>` or `clojure -M:poly test project:app :project`), or evaluate a focused one-shot expression with `clojure -M:dev:test -e "(require 'app.some-service.core.logic) ..."` from the repository root.
 - **ClojureScript (`shadow-cljs`) fallback:** Run `npx shadow-cljs watch <build-id>` to compile incrementally on save and attach directly via `npx shadow-cljs cljs-repl <build-id>`, or run `npx shadow-cljs compile <build-id>` for a one-shot build check.
 
@@ -33,9 +53,11 @@ When no nREPL MCP server is attached:
 
 ## 2. JVM Clojure nREPL Discovery & Startup Modes
 
-Always look for an already-running server before starting another one:
+Always look for an already-running server inside the current worktree before starting another one:
 
-1. **Discover `.nrepl-port`:** Check for `.nrepl-port` in the workspace root (or nearest parent directory) and verify the port is listening on `127.0.0.1` (ignore stale port files from dead processes).
+1. **Worktree-bounded `.nrepl-port` discovery (`bb scripts/nrepl.bb discover`):**
+   - Discovery is strictly bounded to the current repository/worktree root and checks only `<repo-root>/.nrepl-port` (`brick`) and `<repo-root>/projects/app/.nrepl-port` (`app`) via read-only `127.0.0.1` TCP probing. It never walks parent directories above the worktree root, never auto-starts a JVM, and never deletes or mutates stale `.nrepl-port` files.
+   - When exactly one worktree target is live, `bb scripts/nrepl.bb eval` connects automatically. When **both** `brick` and `app` are live simultaneously, `eval` fails fast listing both targets and ports so you must choose explicitly with `--target brick`, `--target app`, or `--port <n>`.
 2. **Choose the right JVM startup mode if none is running:**
    - **Lightweight brick-level nREPL (default for pure logic, schemas, reducers, and brick tests):**
      ```sh
@@ -46,7 +68,11 @@ Always look for an already-running server before starting another one:
      ```sh
      (cd projects/app && NREPL_PORT=7888 clojure -M:run)
      ```
-     Starts the full `web-api` application on `127.0.0.1:8080`, binds an nREPL server on `127.0.0.1:7888`, and installs Grain's `ai.obney.grain.code-agent-tools.interface` in `dev` mode. Connect your nREPL MCP or client directly to `127.0.0.1:7888` (note: `clojure -M:run` starts `nrepl.server/start-server` on `NREPL_PORT` without writing `.nrepl-port`, so pass the host/port explicitly or use a local `.nrepl-port` if your client requires it).
+     Starts the full `web-api` application on `127.0.0.1:8080`, binds an nREPL server on `127.0.0.1:7888`, and installs Grain's `ai.obney.grain.code-agent-tools.interface` in `dev` mode.
+     - **Temporary full-app caveat until `#4` ships:** `clojure -M:run` does not yet write or clean up `projects/app/.nrepl-port` automatically (deferred to `#4`). Target the running full app explicitly with `--port 7888`:
+       ```sh
+       bb scripts/nrepl.bb eval --port 7888 -e "(require 'ai.obney.grain.code-agent-tools.interface) ..."
+       ```
 
 ---
 
@@ -68,8 +94,9 @@ Even when a change looks obvious from reading code, confirm it in the live sessi
 2. **Reproduce with real inputs:** Require the target namespace and call the function, command, query, or read-model reducer directly. Look at the actual return value rather than assuming it.
 3. **Inspect instead of scattering `println`:**
    - Do not edit source files just to add `println`, `prn`, or `tap>` statements.
-   - For an exception, inspect `*e`, `(ex-message *e)`, `(ex-data *e)`, and `(ex-cause *e)`.
-   - To inspect intermediate values inside a function, redefine the function **in the REPL session only** with a temporary capture `(def req* req)` (without editing the file), trigger the call, inspect `req*`, and then restore the clean definition from disk. Never commit capture `def`s.
+   - **Stateless `bb` vs. persistent sessions:** Each `bb scripts/nrepl.bb eval` call runs in a fresh stateless session, so `*1` and `*e` do **not** persist across separate `bb` calls (they persist only in persistent editor or optional nREPL MCP sessions). Instead, `bb scripts/nrepl.bb eval` immediately prints structured exception class, message, `ex-data`, root cause, and a trimmed stack trace to stderr on failure.
+   - In a persistent session, you can also inspect `*e`, `(ex-message *e)`, `(ex-data *e)`, and `(ex-cause *e)` directly.
+   - To inspect intermediate values inside a function (in either stateless `bb` or persistent sessions), redefine the function **in the live JVM only** with a temporary capture `(def req* req)` (without editing the file), trigger the call, inspect `req*`, and then reload the clean definition from disk. Never commit capture `def`s.
 4. **Iterate in the REPL, then write to disk:** Test candidate implementations interactively until edge cases pass, then write the clean edit to the file and reload that namespace.
 
 ---

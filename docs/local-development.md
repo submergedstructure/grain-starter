@@ -1,6 +1,6 @@
 # Run Grain Starter locally
 
-You'll need Git, a JDK (21 recommended), and the Clojure CLI. Node.js/npm is needed when editing and recompiling ClojureScript client assets with `shadow-cljs`. Docker Compose is optional and only needed if you want to inspect rendered HTML OTP emails in a local Mailpit inbox.
+You'll need Git, a JDK (21 recommended), the Clojure CLI, and Babashka (`bb`, used for repository lints and the `.nrepl-port` discovery/evaluation helper; `bb >= 1.13.232` is recommended if you also use `bb repl --connect`). Node.js/npm is needed when editing and recompiling ClojureScript client assets with `shadow-cljs`. Docker Compose is optional and only needed if you want to inspect rendered HTML OTP emails in a local Mailpit inbox.
 
 ## Zero-Docker quick start (default)
 
@@ -38,11 +38,15 @@ docker compose up -d mailpit
 
 Request a 6-digit code on [http://127.0.0.1:8080/auth/sign-in](http://127.0.0.1:8080/auth/sign-in), then open the [Mailpit inbox](http://127.0.0.1:8025) to inspect the delivered HTML and plain-text email. Local delivery requires no cloud credentials. To stop, press Ctrl-C in the app terminal and run `docker compose down` to remove the Mailpit container and its messages.
 
-## Interactive JVM nREPL workflow (MCP-agnostic)
+## Interactive JVM nREPL workflow (Babashka-first & MCP-agnostic)
 
-You can connect to Grain Starter's JVM nREPL from any nREPL MCP server, editor client (CIDER, Calva, Conjure), or fall back to Polylith CLI test runs when no nREPL client is attached:
+Use Babashka's `scripts/nrepl.bb` helper as the default CLI/agent workflow for discovering and safely evaluating against a running JVM nREPL (alongside plain `bb repl --connect` for quick one-liners, editor clients such as CIDER/Calva/Conjure, or an optional connected nREPL MCP server), with cold Polylith CLI test runs as the final fallback:
 
-- **Discover an existing server first:** Look for `.nrepl-port` in the repository root before starting a new REPL.
+- **Discover an existing worktree-local server first (read-only):**
+  ```sh
+  bb scripts/nrepl.bb discover
+  ```
+  Probes `<repo-root>/.nrepl-port` (`brick`) and `<repo-root>/projects/app/.nrepl-port` (`app`) strictly within the current repository/worktree root (never walking parent directories, never auto-starting a JVM, and never deleting stale `.nrepl-port` files).
 - **Lightweight brick-level nREPL (pure logic, schemas, reducers, brick tests):**
   ```sh
   clojure -M:dev:test:nrepl
@@ -52,7 +56,18 @@ You can connect to Grain Starter's JVM nREPL from any nREPL MCP server, editor c
   ```sh
   (cd projects/app && NREPL_PORT=7888 clojure -M:run)
   ```
-  Starts the application on `127.0.0.1:8080`, listens for nREPL connections on `127.0.0.1:7888`, and installs Grain's dev `code-agent-tools`.
+  Starts the application on `127.0.0.1:8080`, listens for nREPL connections on `127.0.0.1:7888`, and installs Grain's dev `code-agent-tools`. Until `#4` ships automatic `projects/app/.nrepl-port` start/stop parity, pass `--port 7888` explicitly when targeting the full app with `scripts/nrepl.bb`.
+- **Evaluate safely in a fresh stateless session:**
+  ```sh
+  bb scripts/nrepl.bb eval -e "(+ 1 2)"
+  bb scripts/nrepl.bb eval --port 7888 -e "(keys (ns-publics 'user))"
+  bb scripts/nrepl.bb eval --stdin <<'EOF'
+  (require 'app.user-service.core.logic)
+  (app.user-service.core.logic/normalize-email " Alice@Example.com ")
+  EOF
+  ```
+  Connects automatically when one worktree target is live, fails fast when both `brick` and `app` are live without `--target` or `--port`, enforces bounded printing (`--print-length 100`, `--print-level 20`, `--max-output-chars 16000`) and a default timeout (`--timeout-ms 10000`), and prints structured exception diagnostics to stderr on failure.
+- **Quick ad-hoc one-liners (`bb repl --connect`):** On Babashka `>= 1.13.232`, you can also run `bb repl --connect -e '(+ 1 2)'` (or `bb repl --connect 7888 -e '(+ 1 2)'`) directly.
 
 Reload only the edited application namespaces while iterating, restart the app whenever Grain registrations or HTTP routes change, and finish with a cold `clojure -M:poly test` run before committing.
 

@@ -24,7 +24,7 @@ Before reading deeply to build a theory or editing production code, build a tigh
 
 Pick the fastest loop that exercises the real failing path (roughly in order):
 
-1. **Live JVM REPL eval (`clj-nrepl`):** Connect to `.nrepl-port` (`clojure -M:dev:test:nrepl`) or the full dev app (`NREPL_PORT=7888 clojure -M:run`), require the namespace, and call the failing logic function, command, query, or read-model reducer directly with real inputs. Verdict in milliseconds.
+1. **Live JVM REPL eval (`clj-nrepl`):** Discover a worktree-local nREPL with `bb scripts/nrepl.bb discover` (starting `clojure -M:dev:test:nrepl` or `(cd projects/app && NREPL_PORT=7888 clojure -M:run)` if needed) and run safe stateless probes with `bb scripts/nrepl.bb eval` (or `--port 7888` for the full dev app until `#4` ships), requiring the namespace and calling the failing logic function, command, query, or read-model reducer directly with real inputs. Verdict in milliseconds.
 2. **Targeted Polylith test seam:** Run the narrowest brick or project test (`clojure -M:poly test brick:<brick>` or `clojure -M:poly test project:app :project`, or run a single `deftest` var inside the REPL).
 3. **`shadow-cljs` live check (client-side CLJS bugs):** Run `npx shadow-cljs watch <build-id>` (`auth-sign-in`, `umami-analytics`, or `webmcp`) and inspect the live browser runtime via `.shadow-cljs/nrepl.port` (`shadow.cljs.devtools.api/nrepl-select`) or `npx shadow-cljs cljs-repl <build-id>`.
 4. **Playwright browser reproduction & HTTP checks:** For Datastar SSE patches, Starbase dialog/WebMCP interactions, CSRF/Origin headers, CSP rules, or browser-specific regressions, run the focused Playwright test under `projects/app` (or `curl` against `http://127.0.0.1:8080`).
@@ -65,7 +65,7 @@ A theory without a concrete falsifiable prediction is a guess — sharpen it or 
 
 Test the top-ranked hypothesis with a **one-variable probe** — never combine multiple speculative edits in one step:
 
-1. **REPL inspection first:** Prefer live inspection over file edits — check `*e`, `(ex-data *e)`, event-store records, projected read-model state, or a temporary REPL-only capture `(def x* x)` inside a redefined function.
+1. **REPL inspection first:** Prefer live inspection over file edits — run stateless probes via `bb scripts/nrepl.bb eval` to get immediate structured exception output (class, message, `ex-data`, root cause, and trimmed stack trace) without polluting JVM globals, or inspect `*e` and `(ex-data *e)` when using a persistent editor/MCP session. Inspect event-store records, projected read-model state, or a temporary live-JVM capture `(def x* x)` inside a redefined function, then reload from disk.
 2. **Targeted boundary instrumentation only when unreachable from the REPL:** When debugging async processors, browser DOM/SSE timing, or cold-boot paths where the REPL cannot reach directly, place minimal targeted logs at the single boundary separating hypotheses and tag every temporary line with a unique prefix such as `[DEBUG-a4f2]` so cleanup is a single grep.
 3. **Never log everything and grep.**
 4. **Performance regressions:** Do not guess from logs — measure a reproducible baseline first (e.g., `time`, `criterium`/micro-timing in the REPL, or SQLite/LMDB replay timing), then bisect one variable at a time.
