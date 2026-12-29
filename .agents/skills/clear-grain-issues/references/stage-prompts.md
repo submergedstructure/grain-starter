@@ -1,6 +1,6 @@
 # Staged Subagent Prompt Templates & Handoff Schemas
 
-Each `grain:feature` issue runs through **four isolated, fresh-context subagent stages** inside one dedicated git worktree, followed by a sequential **Stage 5 (`merge-verify`) subagent** on `main` (plus an optional read-only **Post-Merge Witness** subagent if Stage 5 resolves a nontrivial conflict) before the orchestrator runs `git push origin main` and closes the issue.
+Each `grain:feature` issue runs through **four isolated, fresh-context subagent stages** inside one dedicated git worktree, followed by direct sequential orchestrator integration on `main` with lightweight conditional post-merge checks (plus an optional **`conflict-resolve`** subagent and read-only **`post-merge-witness`** subagent only when a nontrivial merge conflict occurs) before the orchestrator runs `git push origin main` and closes the issue.
 
 ## Worktree-Local Handoff Directory (Zero Git Pollution)
 
@@ -16,8 +16,8 @@ Files written in `$ORCH_DIR`:
 - `stage-2-tests.json` — written by Stage 2 (`propagate-tests`)
 - `stage-3-impl.json` — written by Stage 3 (`implement`)
 - `stage-4-witness.json` — written by Stage 4 (`validate-witness`)
-- `stage-5-merge.json` — written by Stage 5 (`merge-verify`)
-- `stage-5-witness.json` — written by optional Post-Merge Witness (only when Stage 5 resolves a nontrivial conflict)
+- `conflict-resolve.json` — written by optional `conflict-resolve` subagent (only when a nontrivial merge conflict occurs)
+- `post-merge-witness.json` — written by optional `post-merge-witness` subagent (only after `conflict-resolve` resolves a nontrivial conflict)
 
 Every subagent must:
 1. Write its full structured record to its stage JSON file in `$ORCH_DIR`.
@@ -32,14 +32,14 @@ Include this block verbatim in every Stage 1–4 prompt:
 - **Repository rules:** Follow `AGENTS.md` (Clojure for app/tests, Babashka/shell for tooling, no Python/Ruby, single root `app.allium`, read models at version 1, concrete Malli schemas, explicit dependencies, no `declare` or `requiring-resolve`).
 - **No self-approval on HITL gates:** Never guess past blocking spec ambiguities, unclear service ownership (`decide-new-or-existing-service`), or `bases/` edits (`reconsider-base-change`). Stop cleanly and return `"status": "needs_hitl"` with exact, actionable questions or proposals so the orchestrator can ask the user.
 
-## Stage 5 (`merge-verify`) Subagent Guardrails
+## Optional `conflict-resolve` Subagent Guardrails
 
-Include this block verbatim in every Stage 5 prompt:
+Include this block verbatim in every `conflict-resolve` prompt (invoked only on nontrivial merge conflicts):
 
 - **Remote & GitHub boundary (STRICT):** Do NOT run `git push`, `gh issue edit`, `gh issue comment`, or `gh issue close`. The orchestrator exclusively owns remote publishing (`git push origin main`), GitHub ownership markers, and issue closure.
-- **Checkout boundary (STRICT):** Operate ONLY on `<WORKTREE_PATH>` (to inspect and commit `<BRANCH>`) and `<ROOT_PATH>` (to sync `main`, merge `<BRANCH>`, resolve conflicts, and run full post-merge verification). Never touch any sibling worktree.
-- **No `--no-verify` & no HITL self-approval:** Never pass `--no-verify` to `git commit` or `git merge`, and never run `bb scripts/lint_base_changes.bb approve` yourself. If `bases/` changes require human approval in `<WORKTREE_PATH>` or during conflict resolution in `<ROOT_PATH>`, stop cleanly and return `"status": "needs_hitl"` with `base_change_proposal`.
-- **Anti-cheat & clean-`main` invariant:** Never weaken or delete hashed Stage 2 tests to force post-merge verification green. If full post-merge verification fails and cannot be fixed cleanly via trivial integration/conflict alignment, restore unpushed local `main` cleanly back to `main_before_merge` (`git merge --abort` or `git reset --hard <main_before_merge>`) before returning `"status": "failed"`.
+- **Checkout boundary (STRICT):** Operate ONLY on `<WORKTREE_PATH>` (read-only inspection of `<BRANCH>` / `<ORCH_DIR>`) and `<ROOT_PATH>` (to sync `main`, merge `<BRANCH>`, resolve nontrivial conflicts, and run post-conflict verification). Never touch any sibling worktree.
+- **No `--no-verify` & no HITL self-approval:** Never pass `--no-verify` to `git commit` or `git merge`, and never run `bb scripts/lint_base_changes.bb approve` yourself. If conflict resolution touches `bases/` and requires human approval in `<ROOT_PATH>`, stop cleanly leaving the resolution staged and return `"status": "needs_hitl"` with `base_change_proposal`.
+- **Anti-cheat & clean-`main` invariant:** Never weaken or delete hashed Stage 2 tests to force post-conflict verification green. If post-conflict verification fails and cannot be fixed cleanly, restore unpushed local `main` cleanly back to `main_before_merge` (`git merge --abort` or `git reset --hard <main_before_merge>`) before returning `"status": "failed"`.
 - **Repository rules:** Follow `AGENTS.md` (Clojure for app/tests, Babashka/shell for tooling, no Python/Ruby, single root `app.allium`, read models at version 1, concrete Malli schemas, explicit dependencies, no `declare` or `requiring-resolve`).
 
 ---
@@ -341,55 +341,45 @@ You are an **independent witness and validator — NOT a fixer**.
 
 ---
 
-## Stage 5: `merge-verify` (Sequential Commit, Merge & Post-Merge Verification)
+## Optional Conflict Resolution: `conflict-resolve` (Only on Nontrivial Merge Conflicts)
 
-- **Dispatch:** Launch a **new fresh-context subagent** operating on `<ROOT_PATH>` (`main`) and `<WORKTREE_PATH>` (implementation/integration role).
-- **Concurrency:** Strictly **one** Stage 5 subagent runs against `<ROOT_PATH>` (`main`) at a time.
+- **Dispatch:** Invoked **ONLY** when direct orchestrator merging hits a **nontrivial merge conflict** (conflicting domain rules in `app.allium`, Event Model flows, or production service code — never for fast-forward merges, clean parallel auto-merges, or trivial mechanical conflicts). Launch a **new fresh-context subagent** operating on `<ROOT_PATH>` (`main`) and `<WORKTREE_PATH>` (implementation/integration role).
+- **Concurrency:** Strictly **one** `conflict-resolve` (or `post-merge-witness`) subagent runs against `<ROOT_PATH>` (`main`) at a time.
 
 ### Prompt Template
 
 ```markdown
-You are executing **Stage 5 (`merge-verify`)** for `<REPO>` issue **#<N>: <TITLE>** (<URL>).
+You are executing **`conflict-resolve`** for `<REPO>` issue **#<N>: <TITLE>** (<URL>).
 
 ### Coordinates
 - `ROOT_PATH`: `<ROOT_PATH>` (branch `main`, pre-merge HEAD `<MAIN_BASE_SHA>`)
-- `WORKTREE_PATH`: `<WORKTREE_PATH>` (branch `<BRANCH>`, base `<BASE_SHA>`)
+- `WORKTREE_PATH`: `<WORKTREE_PATH>` (branch `<BRANCH>`, base `<BASE_SHA>`, committed HEAD `<WORKTREE_COMMIT_SHA>`)
 - `ORCH_DIR`: `<ORCH_DIR>`
+- `CONFLICT_SUMMARY`: `<conflicted paths and summary reported by the orchestrator>`
 
 ### Objective
-Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRANCH>` into `main` in `<ROOT_PATH>` (resolving any shared-file conflicts without dropping earlier merged features), and pass the full post-merge verification suite on `main` — WITHOUT running `git push` or mutating GitHub issues.
+Merge the already-committed, Stage 4-witnessed `<BRANCH>` into `main` in `<ROOT_PATH>`, resolve the nontrivial merge conflict without dropping earlier merged features or weakening hashed Stage 2 tests, and pass static + targeted post-conflict verification on `main` — WITHOUT running `git push` or mutating GitHub issues.
 
 ### Required Steps
 1. **Read stage handoffs:**
-   - Read `<ORCH_DIR>/stage-3-impl.json` (especially `shared_file_merge_notes`) and `<ORCH_DIR>/stage-4-witness.json` (confirm `verdict == "PASS"`).
-2. **Inspect & commit cleanly in `<WORKTREE_PATH>`** *(skip if `<WORKTREE_PATH>` is already clean and `<BRANCH>` already has the committed issue changes on a retry/resume)*:
-   - Run `git -C "<WORKTREE_PATH>" status --short` and `git -C "<WORKTREE_PATH>" diff --stat`. Confirm zero stray temp files or build artifacts exist (`<ORCH_DIR>` lives under `.git/` and stays untracked).
-   - Check if `bases/` changed in `<WORKTREE_PATH>`: if so, verify `bb scripts/lint_base_changes.bb check "<WORKTREE_PATH>"` passes before committing. If unapproved, stage only `bases/`, capture `fingerprint`, `paths`, `rationale`, and `git -C "<WORKTREE_PATH>" diff --cached -- bases/`, write `<ORCH_DIR>/stage-5-merge.json` with `"status": "needs_hitl"` and `"target_checkout": "worktree"`, and STOP immediately (never `--no-verify`).
-   - Stage and commit on `<BRANCH>`:
+   - Read `<ORCH_DIR>/stage-2-tests.json`, `<ORCH_DIR>/stage-3-impl.json` (especially `shared_file_merge_notes`), and `<ORCH_DIR>/stage-4-witness.json` (confirm `verdict == "PASS"`).
+2. **Sync `main` and merge `<BRANCH>` in `<ROOT_PATH>`:**
+   - *(Special resume case: if resuming right after the orchestrator recorded a human-approved `reconsider-base-change` receipt for an already-staged merge conflict in `<ROOT_PATH>`, verify `bb scripts/lint_base_changes.bb check "<ROOT_PATH>"`, finish `git -C "<ROOT_PATH>" commit --no-edit`, and proceed to Step 3.)*
+   - Otherwise, verify `<ROOT_PATH>` is clean on `main` at `<MAIN_BASE_SHA>` and record `MAIN_BEFORE_MERGE`:
      ```sh
-     git -C "<WORKTREE_PATH>" add -A
-     git -C "<WORKTREE_PATH>" commit -m "<concise feature summary> (Closes #<N>)"
-     ```
-   - Capture `WORKTREE_COMMIT_SHA="$(git -C "<WORKTREE_PATH>" rev-parse HEAD)"`.
-3. **Sync `main` and merge `<BRANCH>` in `<ROOT_PATH>`:**
-   - *(Special resume case: if resuming right after the orchestrator recorded a human-approved `reconsider-base-change` receipt for an already-staged merge conflict in `<ROOT_PATH>`, verify `bb scripts/lint_base_changes.bb check "<ROOT_PATH>"`, finish `git -C "<ROOT_PATH>" commit --no-edit`, and proceed to Step 4.)*
-   - Otherwise, verify `<ROOT_PATH>` is clean, sync `main`, and record `MAIN_BEFORE_MERGE`:
-     ```sh
-     git -C "<ROOT_PATH>" fetch origin
-     git -C "<ROOT_PATH>" checkout main
-     git -C "<ROOT_PATH>" pull --ff-only origin main
+     git -C "<ROOT_PATH>" status --short
      MAIN_BEFORE_MERGE="$(git -C "<ROOT_PATH>" rev-parse HEAD)"
      ```
    - Merge `<BRANCH>` into `main`:
      ```sh
      git -C "<ROOT_PATH>" merge --no-edit "<BRANCH>"
      ```
-   - **Shared-file conflicts** (`app.allium`, `GLOSSARY.md`, `deps.edn`, `scripts/lint_service_components.bb`, `bases/web-api/*`, etc.):
-     - Resolve carefully without dropping any earlier merged feature or weakening any Stage 2 test.
-     - If conflict resolution touches `bases/`, stage the resolved files and run `bb scripts/lint_base_changes.bb check "<ROOT_PATH>"`. If a fresh fingerprint requires human approval, leave the merge conflict resolution staged (do NOT commit with `--no-verify`), capture the exact `fingerprint`, `paths`, `rationale`, and `git -C "<ROOT_PATH>" diff --cached -- bases/`, write `<ORCH_DIR>/stage-5-merge.json` with `"status": "needs_hitl"` and `"target_checkout": "root"`, and STOP immediately.
-     - Set `nontrivial_conflict: true` if conflict resolution modified domain rules in `app.allium`, Event Model flows, or service code (set `false` for clean fast-forward/auto-merges or purely mechanical additive merges such as `deps.edn` / `GLOSSARY.md`).
-   - Verify the commit (or merge commit) on `main` references `Closes #<N>`.
-4. **Mandatory full post-merge verification in `<ROOT_PATH>` (`main`):**
+   - **Resolve the nontrivial conflicts carefully:**
+     - Preserve both issue `#<N>`'s behaviour and every earlier merged feature on `main`.
+     - Never weaken or edit hashed Stage 2 tests listed in `<ORCH_DIR>/stage-2-tests.json`.
+     - If conflict resolution touches `bases/`, stage the resolved files and run `bb scripts/lint_base_changes.bb check "<ROOT_PATH>"`. If a fresh fingerprint requires human approval, leave the merge conflict resolution staged (do NOT commit with `--no-verify`), capture the exact `fingerprint`, `paths`, `rationale`, and `git -C "<ROOT_PATH>" diff --cached -- bases/`, write `<ORCH_DIR>/conflict-resolve.json` with `"status": "needs_hitl"` and `"target_checkout": "root"`, and STOP immediately.
+     - Complete the merge commit, ensuring the commit message (or branch history) references `Closes #<N>`.
+3. **Post-conflict verification in `<ROOT_PATH>` (`main`):**
    Run EVERY command inside `<ROOT_PATH>`:
    ```sh
    allium check app.allium
@@ -397,39 +387,39 @@ Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRA
    ./scripts/lint.sh
    clojure -M:poly check
    clj-kondo --lint bases components projects development
-   clojure -M:poly test :all
+   clojure -M:poly test :project
    ```
-5. **Handle any post-merge regression:**
-   - **Trivial integration / conflict-wiring fix** (does NOT require unapproved `bases/` changes, spec redesign, or weakening Stage 2 tests): fix cleanly on `main`, amend/commit cleanly preserving `Closes #<N>`, set `nontrivial_conflict: true` if domain/service code changed, and re-run the **entire** Step 4 verification suite until every check exits `0`.
+   *(Use `clojure -M:poly test :all` instead of `clojure -M:poly test :project` ONLY if shared repository tooling/scripts or workspace-wide wiring changed.)*
+4. **Handle any post-conflict regression:**
+   - **Clean integration fix** (does NOT require unapproved `bases/` changes, spec redesign, or weakening Stage 2 tests): fix cleanly on `main`, amend/commit cleanly preserving `Closes #<N>`, and re-run the **entire** Step 3 verification suite until every check exits `0`.
    - **Unapproved `bases/` change needed:** Stage `bases/`, capture the proposal + `fingerprint`, return `"status": "needs_hitl"` (`"target_checkout": "root"`).
    - **Substantive failure / unresolvable conflict / still red after fix attempt:**
-     - Cleanly restore local unpushed `main` back to `$MAIN_BEFORE_MERGE` (`git merge --abort` or `git reset --hard "$MAIN_BEFORE_MERGE"`), confirm clean `git status --short`, write `<ORCH_DIR>/stage-5-merge.json` with `"status": "failed"`, exact `failure` diagnostics, and `recommended_routing`, and return ONLY that JSON object.
-6. **Record & return handoff:**
+     - Cleanly restore local unpushed `main` back to `$MAIN_BEFORE_MERGE` (`git merge --abort` or `git reset --hard "$MAIN_BEFORE_MERGE"`), confirm clean `git status --short`, write `<ORCH_DIR>/conflict-resolve.json` with `"status": "failed"`, exact `failure` diagnostics, and `recommended_routing`, and return ONLY that JSON object.
+5. **Record & return handoff:**
    - Capture `MERGE_SHA="$(git -C "<ROOT_PATH>" rev-parse HEAD)"`.
    - Do **NOT** run `git push`.
-   - Write `<ORCH_DIR>/stage-5-merge.json` and return ONLY that JSON object in your final message.
+   - Write `<ORCH_DIR>/conflict-resolve.json` and return ONLY that JSON object in your final message.
 
 <OPTIONAL: If resuming after user HITL approval of a base-change receipt or retrying after Post-Merge Witness failure, inject exact approval/failure context here.>
 
 ### Guardrails
-<Insert Stage 5 (`merge-verify`) Subagent Guardrails>
+<Insert Optional `conflict-resolve` Subagent Guardrails>
 
 ### Output JSON Schema
 ```json
 {
-  "stage": "merge-verify",
+  "stage": "conflict-resolve",
   "issue": <N>,
   "status": "completed | needs_hitl | failed",
   "root_path": "<ROOT_PATH>",
   "worktree_path": "<WORKTREE_PATH>",
   "branch": "<BRANCH>",
   "main_before_merge": "<sha>",
-  "worktree_commit_sha": "<sha or null>",
+  "worktree_commit_sha": "<sha>",
   "merge_sha": "<sha or null>",
   "conflicts_resolved": ["<repo-relative path>"],
-  "nontrivial_conflict": false,
-  "nontrivial_conflict_summary": "<null or concise description for post-merge witness>",
-  "target_checkout": "worktree | root | null",
+  "conflict_resolution_summary": "<concise description of how nontrivial conflicts were resolved for post-merge witness>",
+  "target_checkout": "root | null",
   "base_change_proposal": {
     "fingerprint": "<64-hex or null>",
     "paths": ["<bases/...>"],
@@ -442,8 +432,8 @@ Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRA
     "lint_sh": "pass | fail | skipped",
     "poly_check": "pass | fail | skipped",
     "clj_kondo": "pass | fail | skipped",
-    "poly_test_all": {
-      "command": "clojure -M:poly test :all",
+    "poly_test": {
+      "command": "clojure -M:poly test :project",
       "exit_code": 0,
       "summary": "<suites/assertions/passes/failures/errors>"
     }
@@ -452,7 +442,7 @@ Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRA
     "kind": "merge_conflict | post_merge_regression | lint_failure | null",
     "detail": "<exact failing check/test/conflict or null>",
     "main_restored_clean": true,
-    "recommended_routing": "stage_1_spec_topology | stage_2_propagate_tests | stage_3_implement | stage_5_merge_verify | escalate_user | null"
+    "recommended_routing": "stage_1_spec_topology | stage_2_propagate_tests | stage_3_implement | conflict_resolve | escalate_user | null"
   },
   "summary": "<one-line summary>"
 }
@@ -461,24 +451,24 @@ Commit the Stage 4-witnessed worktree changes cleanly on `<BRANCH>`, merge `<BRA
 
 ---
 
-## Optional Post-Merge Witness (Only When Stage 5 `nontrivial_conflict == true`)
+## Optional Post-Merge Witness (Only After `conflict-resolve` Resolves a Nontrivial Conflict)
 
-- **Dispatch:** Launch a **new fresh-context read-only subagent** on `<ROOT_PATH>` (review/witness role).
-- **Role boundary:** Strictly read-only on `<ROOT_PATH>` (writes ONLY `<ORCH_DIR>/stage-5-witness.json`; never edits tracked files, never commits, never pushes).
+- **Dispatch:** Launch a **new fresh-context read-only subagent** on `<ROOT_PATH>` (review/witness role) immediately after `conflict-resolve` returns `status == "completed"`.
+- **Role boundary:** Strictly read-only on `<ROOT_PATH>` (writes ONLY `<ORCH_DIR>/post-merge-witness.json`; never edits tracked files, never commits, never pushes).
 - **Prompt instructions:**
-  1. Read `<ORCH_DIR>/stage-2-tests.json`, `<ORCH_DIR>/stage-4-witness.json`, and `<ORCH_DIR>/stage-5-merge.json` (especially `conflicts_resolved` and `nontrivial_conflict_summary`).
+  1. Read `<ORCH_DIR>/stage-2-tests.json`, `<ORCH_DIR>/stage-4-witness.json`, and `<ORCH_DIR>/conflict-resolve.json` (especially `conflicts_resolved` and `conflict_resolution_summary`).
   2. Inspect `git -C "<ROOT_PATH>" diff <main_before_merge>..<merge_sha>` and verify:
      - Neither issue `#<N>`'s behaviour nor any previously merged feature on `main` was silently dropped during conflict resolution.
      - No Stage 2 hashed test file was weakened or tampered with during conflict resolution.
-     - `app.allium` ↔ code alignment (`weed`), live Event Model verification & spec composition (`event-model-weed`), `.agents/skills/event-modeling-patterns/SKILL.md` invariants (Command, View, Automation, Translation, and Event Store durability), `./scripts/lint.sh`, `clojure -M:poly check`, `clj-kondo`, and the affected/full Polylith tests hold on `<ROOT_PATH>`.
-  3. Write `<ORCH_DIR>/stage-5-witness.json` using the exact Stage 4 `validate-witness` JSON schema (with `"stage": "post-merge-witness"` and `"record_path": "<ORCH_DIR>/stage-5-witness.json"`) and return ONLY that JSON object.
+     - `app.allium` ↔ code alignment (`weed`), live Event Model verification & spec composition (`event-model-weed`), `.agents/skills/event-modeling-patterns/SKILL.md` invariants (Command, View, Automation, Translation, and Event Store durability), `./scripts/lint.sh`, `clojure -M:poly check`, `clj-kondo`, and the targeted Polylith tests (`clojure -M:poly test :project`, or `:all` if shared repository tooling changed) hold on `<ROOT_PATH>`.
+  3. Write `<ORCH_DIR>/post-merge-witness.json` using the exact Stage 4 `validate-witness` JSON schema (with `"stage": "post-merge-witness"` and `"record_path": "<ORCH_DIR>/post-merge-witness.json"`) and return ONLY that JSON object.
 
 ---
 
 ## Optional Post-Clear Roadmap Sync Variant (Only When `app.allium` Defines a Public Roadmap Contract)
 
-When `app.allium` defines a public roadmap contract and the orchestrator runs Step 4 after clearing one or more issues, reuse the exact same five-stage fresh-context pipeline and output JSON schemas with these lightweight adjustments:
+When `app.allium` defines a public roadmap contract and the orchestrator runs Step 4 after clearing one or more issues, reuse the exact same **four-stage** fresh-context worktree pipeline (Stages 1–4) and direct sequential orchestrator integration on `main` (Step 3) with these lightweight adjustments:
 
 - **Handoff directory:** `ORCH_DIR="$(git rev-parse --git-path grain-orch)/roadmap-sync"`, and set `"issue": null` in every stage JSON record.
 - **No GitHub issue fetch:** Embed the exact settled plain-English roadmap delta directly in the Stage 1, Stage 3, and Stage 4 prompts alongside a reference to `.agents/skills/grill-me-with-docs/references/roadmap-updates.md`.
-- **Stages 1–5:** Stage 1 updates the roadmap contract in `app.allium`; Stage 2 updates roadmap tests with red-before-green and SHA-256 hashes; Stage 3 updates the owning service implementation; Stage 4 independently verifies all hashes, guardrails, and tests; Stage 5 commits (no `Closes #<N>`), merges into `main`, and runs full post-merge verification before the orchestrator runs `git push origin main`.
+- **Stages 1–4 + Direct Integration:** Stage 1 updates the roadmap contract in `app.allium`; Stage 2 updates roadmap tests with red-before-green and SHA-256 hashes; Stage 3 updates the owning service implementation; Stage 4 independently verifies all hashes, guardrails, and tests; then the orchestrator commits (no `Closes #<N>`), integrates directly onto `main` via Step 3's conditional post-merge checks, and runs `git push origin main`.

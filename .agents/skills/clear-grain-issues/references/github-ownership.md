@@ -59,7 +59,7 @@ If another active `task_id` already claimed `#<N>`, `claim` exits non-zero and r
 
 ### 3. Hand off ownership between stages
 
-Call every time an issue transitions to the next subagent task (`propagate-tests`, `implement`, `validate-witness`, `merge-queued`, `merge-verify`, `post-merge-witness`, or repair retry):
+Call every time an issue transitions to the next stage (`propagate-tests`, `implement`, `validate-witness`, `merge-queued`, `merging`, optional `conflict-resolve`, optional `post-merge-witness`, or repair retry):
 
 ```sh
 bb .agents/skills/clear-grain-issues/scripts/gh_ownership.bb handoff <N> \
@@ -76,13 +76,14 @@ Valid stage names:
 - `implement`
 - `validate-witness`
 - `merge-queued` (set `--to-task "orchestrator:<orchestrator-id>"` when Stage 4 passed while another issue currently holds the sequential `main` merge slot)
-- `merge-verify` (set `--to-task "<stage5-taskId>"` while the Stage 5 subagent commits the worktree branch, merges into `main`, resolves conflicts, and runs full post-merge verification)
-- `post-merge-witness` (optional; set `--to-task "<post-witness-taskId>"` when Stage 5 resolved a nontrivial conflict and a read-only witness verifies `main` before pushing)
+- `merging` (set `--to-task "orchestrator:<orchestrator-id>"` while the orchestrator commits the worktree branch, integrates into `main`, and runs conditional post-merge checks)
+- `conflict-resolve` (optional; set `--to-task "<conflict-taskId>"` when a nontrivial merge conflict is delegated to a fresh conflict-resolution subagent on `main`)
+- `post-merge-witness` (optional; set `--to-task "<post-witness-taskId>"` when a read-only witness verifies `main` after `conflict-resolve` before pushing)
 - `hitl-paused` (optional transitional stage while waiting on human input for that issue; keep `task_id` set to `orchestrator:<orchestrator-id>` so no other orchestrator steals a paused issue, or release with a comment if abandoning)
 
 ### 4. Release ownership on completion, pause, or failure
 
-On successful merge & push (right after the orchestrator pushes `origin/main` and right before confirming closure; pass `<stage5-taskId>` or `<post-witness-taskId>` as `--expected-task-id`):
+On successful merge & push (right after the orchestrator pushes `origin/main` and right before confirming closure; pass `orchestrator:<orchestrator-id>` for direct merges, or `<post-witness-taskId>` after a nontrivial conflict witness, as `--expected-task-id`):
 
 ```sh
 bb .agents/skills/clear-grain-issues/scripts/gh_ownership.bb release <N> \
@@ -110,7 +111,7 @@ Always include `Closes #<N>` in the final commit or merge commit on `main`. Afte
 3. If still open, post the commit SHA & verification summary and close as completed:
    ```sh
    gh issue comment <N> -R "$REPO" \
-     --body "Merged and verified on \`main\` at \`<short-sha>\` (\`clojure -M:poly test :all\` green)."
+     --body "Merged and verified on \`main\` at \`<short-sha>\` (<integration-path>: <verification-summary>)."
    gh issue close <N> -R "$REPO" --reason completed
    ```
 
