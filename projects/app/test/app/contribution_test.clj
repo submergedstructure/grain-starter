@@ -187,3 +187,364 @@
             (is (str/includes? report ":fixture/data uses generic Malli schema :some") report))
           (checked repo "git" "add" path)
           (is (zero? (first (commit-result repo)))))))))
+
+;; --- Event Modeling Guardrails ---
+
+(defn- repo-root []
+  (loop [dir (.getCanonicalFile (io/file (System/getProperty "user.dir")))]
+    (cond
+      (nil? dir)
+      (throw (ex-info "Could not locate repository root containing workspace.edn and deps.edn"
+                      {:user-dir (System/getProperty "user.dir")}))
+
+      (and (.exists (io/file dir "workspace.edn"))
+           (.exists (io/file dir "deps.edn")))
+      dir
+
+      :else
+      (recur (.getParentFile dir)))))
+
+(defn- repo-file [relative-path]
+  (io/file (repo-root) relative-path))
+
+(defn- read-if-exists [file]
+  (when (.exists file)
+    (slurp file)))
+
+(defn- extract-yaml-frontmatter [markdown]
+  (when-let [[_ frontmatter body] (re-matches #"(?s)\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\z" markdown)]
+    {:frontmatter frontmatter
+     :body body}))
+
+(defn- frontmatter-value [frontmatter field]
+  (let [lines (str/split-lines frontmatter)
+        prefix (re-pattern (str "^" field ":\\s*(.*)$"))]
+    (loop [remaining lines]
+      (when-let [line (first remaining)]
+        (if-let [[_ raw] (re-matches prefix line)]
+          (let [trimmed (str/trim raw)]
+            (if (or (str/blank? trimmed)
+                    (contains? #{">" ">-" ">+" "|" "|-" "|+"} trimmed))
+              (->> (rest remaining)
+                   (take-while #(or (str/blank? %) (re-find #"^\s+\S" %)))
+                   (map str/trim)
+                   (remove str/blank?)
+                   (str/join " "))
+              (-> trimmed
+                  (str/replace #"^[\"']" "")
+                  (str/replace #"[\"']$" "")
+                  str/trim)))
+          (recur (rest remaining)))))))
+
+(defn- extract-h2-section [markdown heading-pattern]
+  (let [lines (str/split-lines markdown)]
+    (loop [remaining lines
+           current []
+           sections []]
+      (if-let [line (first remaining)]
+        (if (re-matches #"^##\s+.*" line)
+          (recur (rest remaining)
+                 [line]
+                 (if (seq current)
+                   (conj sections (str/join "\n" current))
+                   sections))
+          (recur (rest remaining)
+                 (conj current line)
+                 sections))
+        (let [all-sections (cond-> sections
+                             (seq current) (conj (str/join "\n" current)))]
+          (first (filter #(re-find heading-pattern (or (first (str/split-lines %)) ""))
+                         all-sections)))))))
+
+(deftest event-modeling-patterns-skill-contract
+  (let [skill-file (repo-file ".agents/skills/event-modeling-patterns/SKILL.md")
+        content (read-if-exists skill-file)]
+    (is (.exists skill-file)
+        ".agents/skills/event-modeling-patterns/SKILL.md must exist")
+    (when content
+      (let [{:keys [frontmatter body]} (extract-yaml-frontmatter content)]
+        (testing "YAML frontmatter declares skill name and non-empty description"
+          (is (some? frontmatter)
+              "SKILL.md must begin with YAML frontmatter delimited by ---")
+          (when frontmatter
+            (is (= "event-modeling-patterns" (frontmatter-value frontmatter "name"))
+                "SKILL.md frontmatter must declare name: event-modeling-patterns")
+            (is (not (str/blank? (frontmatter-value frontmatter "description")))
+                "SKILL.md frontmatter must declare a non-empty description")))
+
+        (when body
+          (let [command-section (extract-h2-section body #"(?i)^##\s+(?:1\.\s+)?Command\b")
+                automation-section (extract-h2-section body #"(?i)^##\s+(?:3\.\s+)?Automation\b")
+                translation-section (extract-h2-section body #"(?i)^##\s+(?:4\.\s+)?Translation\b")
+                shutdown-section (extract-h2-section body #"(?i)^##\s+(?:5\.\s+)?.*shutdown")]
+            (testing "codifies the Command pattern with validation reads, Allium links, and concrete Grain Do/Never rules"
+              (is (some? command-section)
+                  "SKILL.md must include a Command Pattern section")
+              (is (boolean (re-find #"(?i)\bcommand\b" body))
+                  "SKILL.md must cover the Command pattern")
+              (is (str/includes? body "defcommand")
+                  "Command pattern rules must reference defcommand")
+              (is (boolean (re-find #"(?i)(command\s*(?:→|->|calls?)\s*command|invoke\s+another\s+command|command-to-command)" body))
+                  "Command pattern rules must prohibit Command-calls-Command invocations")
+              (is (str/includes? body "es/append")
+                  "Command pattern rules must prohibit raw es/append command bypasses")
+              (is (boolean (re-find #"(?i)(pre-commit|before\b.*commit)" body))
+                  "Command pattern rules must prohibit irreversible pre-commit external mutations")
+              (is (boolean (re-find #"(?i)(AuthProvider|EmailSender|Stytch|Resend|SES)" body))
+                  "Command pattern rules must name concrete external providers such as AuthProvider/EmailSender/Stytch/Resend/SES")
+              (when command-section
+                (is (and (boolean (re-find #"(?i)\bscreen\b" command-section))
+                         (boolean (re-find #"(?i)\bprocessor\b" command-section))
+                         (boolean (re-find #"(?i)\btranslator\b" command-section)))
+                    "Command section must align with Screen / Processor / Translator callers")
+                (is (boolean (re-find #"(?i)(read\s+model\s*(?:→|->)\s*command|command\s*\([^)]*read\s+model[^)]*\)|reads?\s+.*read\s+model)" command-section))
+                    "Command section must document validation reads from Read Models into Command")
+                (is (str/includes? command-section ":grain.event-model/reads")
+                    "Command section must require :grain.event-model/reads declarations")
+                (is (str/includes? command-section ":grain.event-model/produces")
+                    "Command section must require :grain.event-model/produces declarations")
+                (is (str/includes? command-section ":grain/allium")
+                    "Command section must require :grain/allium rule links")))
+
+            (testing "codifies the View pattern with strictly read-only defquery rules"
+              (is (boolean (re-find #"(?i)\bview\b" body))
+                  "SKILL.md must cover the View pattern")
+              (is (str/includes? body "defquery")
+                  "View pattern rules must reference defquery")
+              (is (boolean (re-find #"(?i)read-only" body))
+                  "View pattern rules must require queries to be strictly read-only")
+              (is (and (boolean (re-find #"(?i)\bget\b" body))
+                       (boolean (re-find #"(?i)(write\s+command|mutat\w*\s+.*state|state\s+mutation)" body)))
+                  "View pattern rules must ban write commands or state mutation during query/GET render"))
+
+            (testing "codifies the Automation pattern with To-Do Query grammar, 3 processor shapes, and stateless defperiodic rules"
+              (is (some? automation-section)
+                  "SKILL.md must include an Automation Pattern section")
+              (is (boolean (re-find #"(?i)\bautomation\b" body))
+                  "SKILL.md must cover the Automation pattern")
+              (is (str/includes? body "defprocessor")
+                  "Automation pattern rules must reference defprocessor")
+              (is (str/includes? body "defperiodic")
+                  "Automation pattern rules must reference defperiodic")
+              (is (and (boolean (re-find #"(?i)(one\s+owning\s+processor|single\s+own)" body))
+                       (boolean (re-find #"(?i)to-?do\s+read\s+model" body)))
+                  "Automation pattern rules must enforce a single owning processor per To-Do Read Model / work-item state partition")
+              (is (str/includes? body ":reads #{}")
+                  "Automation pattern rules must explicitly ban :reads #{}")
+              (is (boolean (re-find #"(?i)anomal" body))
+                  "Automation pattern rules must ban silently ignoring/dropping command anomalies")
+              (is (str/includes? body ":result/effect")
+                  "Automation pattern rules must require :result/effect for external I/O processors")
+              (is (str/includes? body ":result/checkpoint")
+                  "Automation pattern rules must require :result/checkpoint for external I/O processors")
+              (is (and (str/includes? body ":after")
+                       (str/includes? body ":before")
+                       (boolean (re-find #"(?i)idempoten" body)))
+                  "Automation pattern rules must explain :after with idempotency keys and explicit :before trade-offs")
+              (is (str/includes? body ":result/cas")
+                  "Automation pattern rules must require disjoint defperiodic triggers guarded by :result/cas")
+              (is (not (re-find #"(?i)emit(?:ting)?\s+zero\s+events\s+when\s+idle" body))
+                  "SKILL.md must not mandate blanket 'emit zero events when idle' on defperiodic triggers")
+              (when automation-section
+                (let [automation-heading (or (first (str/split-lines automation-section)) "")]
+                  (is (not (re-find #"(?i)external\s+api" automation-heading))
+                      "Automation heading arrow must not force External API into the universal Automation pattern"))
+                (is (str/includes? automation-section "emv/connection-grammar")
+                    "Automation section must enforce emv/connection-grammar")
+                (is (boolean (re-find #"(?i)read-model\s*(?:→|->)\s*query\s*(?:→|->)\s*todo-processor" automation-section))
+                    "Automation section must require read-model -> query -> todo-processor")
+                (is (and (str/includes? automation-section ":flow/illegal-connection")
+                         (boolean (re-find #"(?i)read-model\s*(?:→|->)\s*todo-processor" automation-section))
+                         (boolean (re-find #"(?i)event\s*(?:→|->)\s*todo-processor" automation-section)))
+                    "Automation section must flag read-model -> todo-processor and event -> todo-processor as :flow/illegal-connection")
+                (is (and (str/includes? automation-section "emv/intent-edges")
+                         (str/includes? automation-section ":reads")
+                         (str/includes? automation-section ":query")
+                         (boolean (re-find #":subscribes|:topics" automation-section)))
+                    "Automation section must explain emv/intent-edges :reads naming a To-Do :query vs :subscribes/:topics wake-up wiring")
+                (is (and (boolean (re-find #"(?i)internal\s+workflow" automation-section))
+                         (boolean (re-find #"(?i)(outbound\s+external|external\s+integration|external\s+api)" automation-section)))
+                    "Automation section must cover both pure internal workflows and outbound external integrations")
+                (is (str/includes? automation-section ":result/events")
+                    "Automation section must document the pure {:result/events [...]} processor return shape")
+                (is (and (str/includes? automation-section "::anom/busy")
+                         (boolean (re-find #"(?i)(StorageFailureIsNotCheckpointSuccess|never\s+checkpoint\w*\s+.*:busy|not\s+checkpoint\w*\s+.*:busy)" automation-section)))
+                    "Automation section must document internal command dispatch with ::anom/busy propagation and never checkpointing :busy / StorageFailureIsNotCheckpointSuccess")
+                (is (and (str/includes? automation-section ":result/on-success")
+                         (str/includes? automation-section ":result/on-failure"))
+                    "Automation section must document :result/on-success and :result/on-failure on external I/O processors")
+                (is (and (boolean (re-find #"(?i)(catch\s+Exception|swallow\w*\s+exceptions?)" automation-section))
+                         (boolean (re-find #"(?i)(TodoFailed|:result/on-failure)" automation-section)))
+                    "Automation section must explicitly forbid swallowing exceptions inside :result/effect hiding TodoFailed/:result/on-failure")
+                (is (and (boolean (re-find #"(?i)stateless" automation-section))
+                         (boolean (re-find #"\[tenant-id\s+tick\]" automation-section))
+                         (boolean (re-find #"(?i)(periodic-task\.allium|TriggerHandler\.DeterministicPerFire)" automation-section)))
+                    "Automation section must require pure stateless [tenant-id tick] defperiodic triggers per periodic-task.allium / TriggerHandler.DeterministicPerFire")
+                (is (and (boolean (re-find #"(?i)coarse" automation-section))
+                         (boolean (re-find #"(?i)(processor\w*.*`?\{\}`?|return(?:ing)?\s+`?\{\}`?\s+when\s+idle)" automation-section)))
+                    "Automation section must default defperiodic to coarse cadences with :result/cas, letting processors return {} when idle")
+                (is (and (boolean (re-find #"(?i)high-?frequency" automation-section))
+                         (boolean (re-find #"(?i)(?:adr|docs/adr)" automation-section))
+                         (boolean (re-find #"(?i)(webhook|translation|coarser)" automation-section)))
+                    "Automation section must reserve ADR-backed idle-quiet guards strictly for high-frequency external polling while preferring webhooks/Translation or coarser intervals")))
+
+            (testing "codifies the Translation pattern directly into internal Commands and documents two-step async ingestion"
+              (is (some? translation-section)
+                  "SKILL.md must include a Translation Pattern section")
+              (is (boolean (re-find #"(?i)\btranslation\b" body))
+                  "SKILL.md must cover the Translation pattern")
+              (is (boolean (re-find #"(?i)(webhook|external\s+event|inbound\s+external)" body))
+                  "Translation pattern rules must address inbound external webhooks/notifications")
+              (is (boolean (re-find #"(?i)translat" body))
+                  "Translation pattern rules must require translating inbound notifications into internal Commands/Events")
+              (is (not (re-find #"(?i)external\s+event\s*/\s*webhook\s*(?:→|->)\s*read\s+model\s*(?:→|->)\s*translator" body))
+                  "SKILL.md must not depict External Event/Webhook -> Read Model -> Translator")
+              (when translation-section
+                (is (boolean (re-find #"(?i)external\s+event\s*/\s*webhook\s*(?:→|->)\s*translator\s*(?:→|->)\s*command\s*(?:→|->)\s*internal\s+event" translation-section))
+                    "Translation section must use External Event/Webhook -> Translator -> Command -> Internal Event")
+                (is (and (boolean (re-find #"(?i)(external\s+systems?\s+(?:never|do\s+not|don't|cannot)\s+write\b.*read\s+model|never\s+write\s+.*external.*read\s+model)" translation-section))
+                         (boolean (re-find #"(?i)read\s+models?\s+(?:only\s+)?(?:consume|project|read)\s+(?:only\s+)?internal\s+(?:domain\s+)?events" translation-section)))
+                    "Translation section must state external systems never write into internal Read Models (Read Models only consume internal events)")
+                (is (and (boolean (re-find #"(?i)(two-step|2-step|async\w*\s+ingestion)" translation-section))
+                         (boolean (re-find #"(?i)webhook\s*(?:→|->)\s*command\s*(?:→|->)\s*raw\s*event" translation-section))
+                         (boolean (re-find #"(?i)raw\s*event\s*(?:→|->)\s*read\s+model\s*(?:→|->)\s*query\s*(?:→|->)\s*(?:todo-?)?processor\s*(?:→|->)\s*command\s*(?:→|->)\s*domain\s*event" translation-section)))
+                    "Translation section must document two-step async ingestion as Translation (Webhook -> Command -> RawEvent) + Automation (RawEvent -> Read Model -> Query -> Processor -> Command -> DomainEvent)")))
+
+            (testing "codifies the 'What is left on disk after a shutdown?' rule distinguishing Event Store from disposable LMDB caches"
+              (is (some? shutdown-section)
+                  "SKILL.md must include a Section 5 shutdown durability section")
+              (is (boolean (re-find #"(?i)what is left on disk after a shutdown\??" body))
+                  "SKILL.md must state the 'What is left on disk after a shutdown?' rule")
+              (is (boolean (re-find #"(?i)\batom\b" body))
+                  "Shutdown rule must address mutable in-process atom state")
+              (is (str/includes? body "docs/adr/")
+                  "Shutdown rule must require explicit docs/adr/ justification for ephemeral atom exceptions")
+              (when shutdown-section
+                (is (and (boolean (re-find #"(?i)event\s+store" shutdown-section))
+                         (str/includes? shutdown-section ":grain/todo-processor-checkpoint")
+                         (boolean (re-find #"(?i)(sole\s+durable|source\s+of\s+truth)" shutdown-section)))
+                    "Shutdown section must identify the Event Store (domain events + :grain/todo-processor-checkpoint) as the sole durable source of truth on disk")
+                (is (and (boolean (re-find #"(?i)\blmdb\b" shutdown-section))
+                         (boolean (re-find #"(?i)(disposable|wipeable|derived\s+cache)" shutdown-section))
+                         (boolean (re-find #"(?i)rebuil[td]\b.*event\s+history" shutdown-section)))
+                    "Shutdown section must distinguish disposable/wipeable LMDB read-model caches rebuilt from event history on restart")))
+
+            (testing "includes concrete Do/Never guidance and an anti-pattern checklist covering core failure modes"
+              (is (and (boolean (re-find #"(?i)\bdo\b" body))
+                       (boolean (re-find #"(?i)\bnever\b" body)))
+                  "SKILL.md must include concrete Do/Never rules")
+              (is (boolean (re-find #"(?i)(anti-?pattern|checklist)" body))
+                  "SKILL.md must include an anti-pattern checklist")
+              (is (and (boolean (re-find #"(?i)overlapping\s+automation" body))
+                       (boolean (re-find #"(?i)pre-commit\s+external\s+deletion" body))
+                       (boolean (re-find #"(?i)hidden\s+mutable\s+`?atom`?" body)))
+                  "Anti-pattern checklist must cover overlapping automation ownership, pre-commit external deletion, and hidden mutable atom state"))))))))
+
+(deftest agents-md-event-modeling-invariants-section
+  (let [agents-file (repo-file "AGENTS.md")
+        content (read-if-exists agents-file)
+        section (when content
+                  (extract-h2-section content #"(?i)^##\s+Event Modeling invariants\b"))]
+    (is (.exists agents-file) "AGENTS.md must exist")
+    (is (some? section)
+        "AGENTS.md must contain a '## Event Modeling invariants' section")
+    (when section
+      (is (str/includes? section ".agents/skills/event-modeling-patterns/SKILL.md")
+          "AGENTS.md Event Modeling invariants section must link to .agents/skills/event-modeling-patterns/SKILL.md")
+      (is (and (boolean (re-find #"(?i)(command\s*(?:→|->|calls?)\s*command|invoke\s+another\s+command|command-to-command)" section))
+               (boolean (re-find #"(?i)(es/append|pre-commit|before\b.*commit|irreversible\s+external)" section)))
+          "AGENTS.md must summarize Command invariants (no Command->Command, no raw es/append or pre-commit external side effects)")
+      (is (boolean (re-find #"(?i)(defquery|read-only\s+quer|queries?\b.*read-only|no\s+write.*(?:query|get))" section))
+          "AGENTS.md must summarize the read-only View/query invariant")
+      (is (and (boolean (re-find #"(?i)(one\s+owning\s+processor|single\s+own|to-?do\s+read\s+model)" section))
+               (str/includes? section ":reads #{}")
+               (str/includes? section ":result/effect")
+               (str/includes? section ":result/checkpoint")
+               (str/includes? section ":result/cas"))
+          "AGENTS.md must summarize Automation invariants (single owner, no :reads #{}, :result/effect, :result/checkpoint, :result/cas)")
+      (is (and (boolean (re-find #"(?i)to-?do\s+:?query" section))
+               (boolean (re-find #"(?i)read-model\s*(?:→|->)\s*query\s*(?:→|->)\s*todo-processor" section)))
+          "AGENTS.md must cover To-Do Query (read-model -> query -> todo-processor / To-Do :query)")
+      (is (and (str/includes? section ":result/events")
+               (str/includes? section "::anom/busy")
+               (boolean (re-find #"(?i)(swallow\w*\s+exceptions?|catch\s+exception|silent\w*\s+(?:catch|swallow))" section)))
+          "AGENTS.md must cover Grain's 3 processor shapes (:result/events, internal dispatch with ::anom/busy propagation, and :result/effect without silent exception swallowing)")
+      (is (and (boolean (re-find #"(?i)stateless" section))
+               (boolean (re-find #"\[tenant-id\s+tick\]" section))
+               (boolean (re-find #"(?i)coarse" section))
+               (boolean (re-find #"(?i)high-?frequency" section))
+               (boolean (re-find #"(?i)(?:adr|docs/adr)" section)))
+          "AGENTS.md must specify pure stateless coarse-cadence defperiodic [tenant-id tick] with :result/cas by default and ADR-backed idle guards only for high-frequency polling")
+      (is (not (re-find #"(?i)emit(?:ting)?\s+zero\s+events\s+when\s+idle" section))
+          "AGENTS.md must not mandate blanket 'emit zero events when idle' on defperiodic triggers")
+      (is (boolean (re-find #"(?i)(translat|webhook|inbound)" section))
+          "AGENTS.md must summarize the Translation invariant for inbound external events/webhooks")
+      (is (boolean (re-find #"(?i)external\s+event\s*/\s*webhook\s*(?:→|->)\s*translator\s*(?:→|->)\s*command\s*(?:→|->)\s*internal\s+event" section))
+          "AGENTS.md must state External Event/Webhook -> Translator -> Command -> Internal Event")
+      (is (not (re-find #"(?i)external\s+event\s*/\s*webhook\s*(?:→|->)\s*read\s+model\s*(?:→|->)\s*translator" section))
+          "AGENTS.md must not depict External Event/Webhook -> Read Model -> Translator")
+      (is (and (boolean (re-find #"(?i)\batom\b" section))
+               (boolean (re-find #"(?i)(docs/adr/|shutdown|on disk)" section)))
+          "AGENTS.md must summarize the on-disk/shutdown atom state invariant"))))
+
+(deftest vendored-upstream-skills-stay-isolated-from-repo-event-modeling-patterns
+  (let [upstream-skills ["grain"
+                         "grain-command-handler"
+                         "grain-event"
+                         "grain-periodic-task"
+                         "grain-query-handler"
+                         "grain-read-model"
+                         "grain-schema"
+                         "grain-service"
+                         "grain-todo-processor"
+                         "grain-ui-component"
+                         "grain-view"
+                         "event-model"
+                         "event-model-distill"
+                         "event-model-elicit"
+                         "event-model-propagate"
+                         "event-model-tend"
+                         "event-model-weed"
+                         "allium"
+                         "distill"
+                         "elicit"
+                         "tend"
+                         "propagate"
+                         "weed"
+                         "witness"]]
+    (doseq [skill upstream-skills]
+      (let [skill-dir (repo-file (str ".agents/skills/" skill))
+            skill-file (io/file skill-dir "SKILL.md")]
+        (is (.exists skill-file)
+            (str "Vendored upstream skill must remain intact: " skill))
+        (doseq [file (filter #(.isFile %) (file-seq skill-dir))]
+          (is (not (str/includes? (slurp file) "event-modeling-patterns"))
+              (str "Vendored upstream skill file must not be edited with repo-local event-modeling-patterns: "
+                   (.getPath file))))))))
+
+(deftest event-modeling-lint
+  (testing "Babashka unit test suite for scripts/lint_event_modeling.bb passes"
+    (let [{:keys [exit out err]} (command "." "bb" "scripts/tests/lint_event_modeling_test.bb")]
+      (is (zero? exit) (str out err))))
+  (testing "pre-commit hook blocks staged Event Modeling violations"
+    (with-repository
+      (fn [repo]
+        (let [path "components/status-service/src/app/status_service/core/queries.clj"
+              invalid (str "(ns app.status-service.core.queries\n"
+                           "  (:require [ai.obney.grain.command-processor-v2.interface :as cp]\n"
+                           "            [ai.obney.grain.query-processor.interface :refer [defquery]]))\n"
+                           "(defquery :status bad-page [ctx] (cp/process-command ctx))\n")
+              valid (str "(ns app.status-service.core.queries\n"
+                         "  (:require [ai.obney.grain.query-processor.interface :refer [defquery]]))\n"
+                         "(defquery :status good-page [_ctx] {:ok true})\n")]
+          (write-file repo "components/status-service/src/app/status_service/interface/schemas.clj"
+                      "(ns app.status-service.interface.schemas)\n")
+          (write-file repo path invalid)
+          (checked repo "git" "add" "components/status-service")
+          (let [[exit report] (commit-result repo)]
+            (is (pos? exit) report)
+            (is (str/includes? report ":view/command-in-query") report)
+            (is (str/includes? report ".agents/skills/event-modeling-patterns/SKILL.md") report))
+          (write-file repo path valid)
+          (checked repo "git" "add" path)
+          (is (zero? (first (commit-result repo)))))))))

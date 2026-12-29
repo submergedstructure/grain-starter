@@ -22,4 +22,5 @@ scripts/lint_grain_logic.bb
 scripts/lint_view_files.bb
 scripts/lint_no_any_schemas.bb
 scripts/lint_service_components.bb
+scripts/lint_event_modeling.bb
 LINTS
