@@ -1,7 +1,9 @@
 {:paths []
  :aliases
  {:dev {:extra-paths ["development/src"]
-        :extra-deps {poly/auth-provider {:local/root "components/auth-provider"}
+        :extra-deps {poly/analytics {:local/root "components/analytics"}
+                     poly/analytics-umami {:local/root "components/analytics-umami"}
+                     poly/auth-provider {:local/root "components/auth-provider"}
                      poly/auth-provider-local {:local/root "components/auth-provider-local"}
                      poly/auth-provider-stytch {:local/root "components/auth-provider-stytch"}
                      poly/email {:local/root "components/email"}
@@ -18,7 +20,9 @@
                      poly/web-api {:local/root "bases/web-api"}}
         :jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
                    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"]}
-  :test {:extra-paths ["components/auth-provider-local/test"
+  :test {:extra-paths ["components/analytics/test"
+                       "components/analytics-umami/test"
+                       "components/auth-provider-local/test"
                        "components/auth-provider-stytch/test"
                        "components/email/test"
                        "components/email-mailpit/test"

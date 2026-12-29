@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
- :deps {poly/auth-provider {:local/root "../auth-provider"}
+ :deps {poly/analytics {:local/root "../analytics"}
+        poly/auth-provider {:local/root "../auth-provider"}
         poly/jwt {:local/root "../jwt"}
         poly/turnstile {:local/root "../turnstile"}}
  :aliases {:test {:extra-paths ["test"]}}}

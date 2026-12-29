@@ -1,5 +1,7 @@
 {:paths []
- :deps {poly/auth-provider {:local/root "../../components/auth-provider"}
+ :deps {poly/analytics {:local/root "../../components/analytics"}
+        poly/analytics-umami {:local/root "../../components/analytics-umami"}
+        poly/auth-provider {:local/root "../../components/auth-provider"}
         poly/auth-provider-local {:local/root "../../components/auth-provider-local"}
         poly/auth-provider-stytch {:local/root "../../components/auth-provider-stytch"}
         poly/email {:local/root "../../components/email"}

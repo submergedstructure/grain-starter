@@ -119,7 +119,8 @@
                        :notice (users/auth-notice-message (query-value (:query-params request) "notice"))
                        :ui-asset-root (:ui/asset-root ctx)
                        :turnstile-site-key (turnstile-site-key ctx)
-                       :support-email (:email/reply-to ctx)})))))
+                       :support-email (:email/reply-to ctx)
+                       :analytics-provider (:analytics/provider ctx)})))))
 
 (defn- local-oauth-routes [ctx]
   (if (local-dev-provider? ctx)
@@ -133,7 +134,8 @@
                              {:return-to users/default-return-to
                               :error "Google sign-in session expired. Please try again."
                               :ui-asset-root (:ui/asset-root ctx)
-                              :support-email (:email/reply-to ctx)})))))
+                              :support-email (:email/reply-to ctx)
+                              :analytics-provider (:analytics/provider ctx)})))))
        :route-name ::local-google-oauth-page]
       ["/auth/oauth/google/local" :post
        [(body/body-params)
@@ -147,7 +149,8 @@
                               {:return-to users/default-return-to
                                :error "Google sign-in session expired. Please try again."
                                :ui-asset-root (:ui/asset-root ctx)
-                               :support-email (:email/reply-to ctx)}))
+                               :support-email (:email/reply-to ctx)
+                               :analytics-provider (:analytics/provider ctx)}))
 
               (or (str/blank? email) (not (str/includes? email "@")))
               (auth-page 400 (users/local-google-oauth-page
@@ -168,11 +171,15 @@
   [ctx]
   (let [origin-check (post-origin-interceptor ctx)
         support (:email/reply-to ctx)
+        asset-root (:ui/asset-root ctx)
+        analytics-provider (:analytics/provider ctx)
         raw-routes
         (into
          #{["/" :get
             (fn [{:keys [auth-claims]}]
-              (html-page 200 (users/home-page {:email (:email auth-claims)})))
+              (html-page 200 (users/home-page {:email (:email auth-claims)
+                                               :ui-asset-root asset-root
+                                               :analytics-provider analytics-provider})))
             :route-name ::home]
 
            ["/auth/sign-in" :get
@@ -199,8 +206,10 @@
                                        {:email (:email result)
                                         :return-to (:return-to result)
                                         :dev-code (:dev-code result)
+                                        :ui-asset-root asset-root
                                         :turnstile-site-key site-key
-                                        :support-email support}))
+                                        :support-email support
+                                        :analytics-provider analytics-provider}))
                        (assoc-in [:cookies otp-cookie-name]
                                  (cookie ctx (:challenge-token result) users/otp-challenge-ttl-seconds)))
                    (case (:error result)
@@ -209,52 +218,59 @@
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      :signup-rate-limited
                      (auth-page 429 (users/sign-in-page
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
-                                      :ui-asset-root (:ui/asset-root ctx)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      :deactivated
                      (auth-page 403 (users/sign-in-page
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
-                                      :ui-asset-root (:ui/asset-root ctx)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      :invalid-email
                      (auth-page 400 (users/sign-in-page
                                      {:email email
                                       :return-to (:return-to result)
                                       :error (:message result)
-                                      :ui-asset-root (:ui/asset-root ctx)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      (:invalid :disposable-email :turnstile-rejected)
                      (auth-page 400 (users/sign-in-page
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
-                                      :ui-asset-root (:ui/asset-root ctx)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      (auth-page 503 (users/sign-in-page
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
-                                      :ui-asset-root (:ui/asset-root ctx)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))))))]
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))))))]
             :route-name ::otp-send]
 
            ["/auth/otp/verify" :get
@@ -263,8 +279,10 @@
                 (auth-page 200 (users/verify-otp-page
                                 {:email (:email challenge)
                                  :return-to (users/safe-return-to (:return-to challenge))
+                                 :ui-asset-root asset-root
                                  :turnstile-site-key (turnstile-site-key ctx)
-                                 :support-email support}))
+                                 :support-email support
+                                 :analytics-provider analytics-provider}))
                 (auth-redirect "/auth/sign-in")))
             :route-name ::otp-verify-page]
 
@@ -286,25 +304,30 @@
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      :rate-limited
                      (auth-page 429 (users/verify-otp-page
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      :signup-rate-limited
                      (-> (auth-page 429 (users/sign-in-page
                                          {:email (:email result)
                                           :return-to (:return-to result)
                                           :error (:message result)
-                                          :ui-asset-root (:ui/asset-root ctx)
+                                          :ui-asset-root asset-root
                                           :turnstile-site-key site-key
-                                          :support-email support}))
+                                          :support-email support
+                                          :analytics-provider analytics-provider}))
                          (assoc-in [:cookies otp-cookie-name] (cookie ctx "" 0)))
 
                      :deactivated
@@ -312,9 +335,10 @@
                                          {:email (:email result)
                                           :return-to (:return-to result)
                                           :error (:message result)
-                                          :ui-asset-root (:ui/asset-root ctx)
+                                          :ui-asset-root asset-root
                                           :turnstile-site-key site-key
-                                          :support-email support}))
+                                          :support-email support
+                                          :analytics-provider analytics-provider}))
                          (assoc-in [:cookies otp-cookie-name] (cookie ctx "" 0)))
 
                      :unavailable
@@ -322,15 +346,18 @@
                                      {:email (:email result)
                                       :return-to (:return-to result)
                                       :error (:message result)
+                                      :ui-asset-root asset-root
                                       :turnstile-site-key site-key
-                                      :support-email support}))
+                                      :support-email support
+                                      :analytics-provider analytics-provider}))
 
                      (-> (auth-page 400 (users/sign-in-page
                                          {:return-to (:return-to result)
                                           :error (:message result)
-                                          :ui-asset-root (:ui/asset-root ctx)
+                                          :ui-asset-root asset-root
                                           :turnstile-site-key site-key
-                                          :support-email support}))
+                                          :support-email support
+                                          :analytics-provider analytics-provider}))
                          (assoc-in [:cookies otp-cookie-name] (cookie ctx "" 0)))))))]
             :route-name ::otp-verify]
 
@@ -376,8 +403,9 @@
             (fn [{:keys [auth-claims]}]
               (if auth-claims
                 (auth-page 200 (users/account-page {:email (:email auth-claims)
-                                                    :ui-asset-root (:ui/asset-root ctx)
-                                                    :support-email support}))
+                                                    :ui-asset-root asset-root
+                                                    :support-email support
+                                                    :analytics-provider analytics-provider}))
                 (auth-redirect "/auth/sign-in?return-to=%2Faccount")))
             :route-name ::account]
 
@@ -391,8 +419,9 @@
                  (not= "DELETE" (form-value form-params "confirm-delete"))
                  (auth-page 400 (users/account-page
                                  {:email (:email auth-claims)
-                                  :ui-asset-root (:ui/asset-root ctx)
+                                  :ui-asset-root asset-root
                                   :support-email support
+                                  :analytics-provider analytics-provider
                                   :error "Please confirm account deletion inside the confirmation dialog."}))
 
                  :else
@@ -405,13 +434,16 @@
                      (let [status (if (= :forbidden (:error result)) 403 503)]
                        (auth-page status (users/account-page
                                           {:email (:email auth-claims)
-                                           :ui-asset-root (:ui/asset-root ctx)
+                                           :ui-asset-root asset-root
                                            :support-email support
+                                           :analytics-provider analytics-provider
                                            :error (:message result)})))))))]
             :route-name ::account-delete]
 
            ["/auth/account-deleted" :get
-            (fn [_] (auth-page 200 (users/account-deleted-page {:support-email support})))
+            (fn [_] (auth-page 200 (users/account-deleted-page {:ui-asset-root asset-root
+                                                                :support-email support
+                                                                :analytics-provider analytics-provider})))
             :route-name ::account-deleted]
 
            ["/auth/logout" :post

@@ -46,8 +46,10 @@ contract GrainApplication {
         -- bundles, and short browser plus edge stale-while-revalidate caching
         -- for unversioned static assets) without emitting session cookies so
         -- shared edge caches can serve them safely across Users. Rendered HTML
-        -- pages reference application-owned UI scripts (such as auth-sign-in.js)
-        -- with a content-derived cache-busting query revision (?v=<12-hex-sha256>)
+        -- pages reference application-owned UI scripts (such as auth-sign-in.js
+        -- and the optional cookieless analytics hygiene wrapper
+        -- umami-analytics.js) with a content-derived cache-busting query
+        -- revision (?v=<12-hex-sha256>)
         -- computed from each served classpath asset's bytes. Live Datastar SSE
         -- streams emit Cache-Control: no-cache, no-store, no-transform and
         -- X-Accel-Buffering: no so reverse proxies and CDNs do not buffer or
@@ -64,6 +66,162 @@ contract GrainApplication {
     @invariant Stop
         -- Stopping releases the HTTP listener, scheduled work, cache and
         -- event store. A failed start releases resources already acquired.
+}
+
+-- Optional cookieless web analytics
+
+enum AnalyticsProviderKind {
+    none | umami
+}
+
+enum AnalyticsConfigValidationStatus {
+    disabled | enabled | invalid
+}
+
+enum AnalyticsPageviewDecision {
+    send | suppress_duplicate | drop_excluded
+}
+
+value AnalyticsConfigResolution {
+    status: AnalyticsConfigValidationStatus
+    provider: AnalyticsProviderKind
+    website_id: String?
+    script_url: String?
+    script_origin: String?
+    collect_origins: List<String>
+    allowed_domains: List<String>
+    host_url: String?
+    error_message: String?
+}
+
+value SanitizedAnalyticsPayload {
+    url: String
+    pathname: String
+    referrer: String?
+    title: String?
+}
+
+contract CookielessWebAnalytics {
+    resolve_analytics_config: (provider: String?, website_id: String?, script_url: String?, allowed_domains: String?, host_url: String?, dev_mode: Boolean) -> AnalyticsConfigResolution
+    is_analytics_enabled: (resolution: AnalyticsConfigResolution) -> Boolean
+    sanitize_analytics_pathname: (raw_path: String) -> String
+    sanitize_analytics_url: (raw_url: String) -> String
+    sanitize_analytics_referrer: (raw_referrer: String?, current_origin: String) -> String?
+    sanitize_analytics_payload: (raw_url: String, raw_referrer: String?, raw_title: String?, current_origin: String) -> SanitizedAnalyticsPayload
+    evaluate_analytics_pageview: (payload: SanitizedAnalyticsPayload, last_tracked_pathname: String?, current_hostname: String, allowed_domains: List<String>, disabled_flag: Boolean) -> AnalyticsPageviewDecision
+    should_send_analytics_pageview: (decision: AnalyticsPageviewDecision) -> Boolean
+    analytics_csp_script_origins: (resolution: AnalyticsConfigResolution) -> List<String>
+    analytics_csp_connect_origins: (resolution: AnalyticsConfigResolution) -> List<String>
+
+    @invariant OptionalCookielessAnalyticsConfiguration
+        -- Aggregate web analytics is strictly optional and defaults to
+        -- completely disabled (status = disabled, provider = none, using a
+        -- no-op AnalyticsProvider) when unconfigured so local development and
+        -- automated test suites emit zero analytics script tags, zero external
+        -- analytics network requests, and zero Content-Security-Policy
+        -- analytics origins.
+        --   1. Configuration resolution (resolve_analytics_config /
+        --      is_analytics_enabled):
+        --        - Explicit provider "none" disables analytics cleanly even if
+        --          other analytics keys are present.
+        --        - When provider is omitted and both website_id and
+        --          allowed_domains are unset/blank, analytics stays disabled.
+        --        - Setting only one of website_id or allowed_domains without
+        --          explicitly setting provider to "none" fails fast at startup
+        --          (status = invalid).
+        --        - Unknown provider names, blank/malformed website_id values
+        --          (containing whitespace or HTML-unsafe characters), malformed
+        --          allowed_domains entries (blank segments, schemes, paths,
+        --          ports, wildcards, or whitespace), non-HTTPS script_url or
+        --          host_url outside dev_mode (HTTP loopback 127.0.0.1,
+        --          localhost, or [::1] is allowed strictly in dev_mode for
+        --          deterministic testing), or URLs with userinfo, query
+        --          strings, or fragments fail fast at startup
+        --          (status = invalid).
+        --        - When enabled (provider = umami), script_url defaults to
+        --          "https://cloud.umami.is/script.js" (Umami Cloud) or accepts
+        --          a self-hosted HTTPS script_url and optional host_url,
+        --          allowed_domains is normalized to lowercase hostnames, and
+        --          script_origin and collect_origins are derived
+        --          deterministically.
+
+    @invariant ProviderNeutralDeliveryAndCspScoping
+        -- Analytics integration is mediated by a replaceable foundation
+        -- AnalyticsProvider protocol (with built-in noop, deterministic stub,
+        -- and cookieless Umami implementations) so substituting providers
+        -- requires zero changes in page-rendering consumers.
+        -- Strictly when the configured AnalyticsProvider is enabled:
+        --   1. HTML and Datastar head injection: participating server-rendered
+        --      HTML pages (/, /auth/sign-in, /auth/otp/verify, /account, and
+        --      /auth/account-deleted) and Datastar pages emit the provider's
+        --      head elements with zero inline <script> blocks. For Umami, two
+        --      deferred <script> tags are emitted in order:
+        --        (a) The cache-busted first-party hygiene wrapper script
+        --            (/assets/umami-analytics.js?v=<12-hex-sha256>), served
+        --            publicly with cacheable headers and zero Set-Cookie;
+        --        (b) The deferred Umami tracker script pointing to script_url
+        --            with data-website-id, data-domains,
+        --            data-before-send="grainUmamiBeforeSend",
+        --            data-exclude-hash="true", and optional data-host-url
+        --            when configured.
+        --   2. Explicit exclusions: the development-only local OAuth simulator
+        --      (/auth/oauth/google/local) and non-HTML endpoints (such as
+        --      /healthcheck, /query, and /command) never emit analytics script
+        --      tags.
+        --   3. Dynamic Content-Security-Policy scoping
+        --      (analytics_csp_script_origins / analytics_csp_connect_origins):
+        --        - When enabled, Content-Security-Policy adds the provider's
+        --          script origins to script-src and explicitly permits 'self'
+        --          plus the provider's connect origins in connect-src (for
+        --          Umami: script_origin, plus Umami Cloud's collection gateway
+        --          origins https://api-gateway.umami.dev and
+        --          https://gateway.umami.is whenever script_origin is
+        --          https://cloud.umami.is, plus the configured host_url origin
+        --          if supplied).
+        --        - When disabled, zero analytics origins are added to
+        --          script-src or connect-src.
+        --   4. Cookieless, banner-free privacy posture: public anonymous HTML
+        --      and static asset responses emit zero Set-Cookie headers;
+        --      tracking stores zero analytics cookies and renders zero cookie
+        --      consent banners and zero in-app analytics opt-out controls on
+        --      /account (Operators exclude their own browsers via Umami's
+        --      built-in localStorage.setItem('umami.disabled', '1')).
+
+    @invariant ZeroPiiQueryFragmentAndReferrerHygiene
+        -- Before any analytics payload leaves the browser, the hygiene wrapper
+        -- enforces strict zero-PII sanitization:
+        --   1. Campaign-only query & hash hygiene (sanitize_analytics_url):
+        --      strips any URL hash fragment (#...) and strips all query
+        --      parameters except the five standard UTM campaign parameters
+        --      (utm_source, utm_medium, utm_campaign, utm_term, utm_content)
+        --      carrying non-blank values.
+        --   2. Same-origin referrer sanitization
+        --      (sanitize_analytics_referrer): applies identical non-campaign
+        --      query and fragment stripping to same-origin referrers while
+        --      preserving external referrers cleanly for organic and campaign
+        --      attribution.
+
+    @invariant SamePathnameDeduplicationAndResilientDegradation
+        -- Pageview emission stays clean across Datastar and in-place URL
+        -- updates and resilient under privacy blockers or offline conditions:
+        --   1. Exclusion & deduplication (evaluate_analytics_pageview):
+        --        - Returns drop_excluded whenever disabled_flag is true
+        --          (localStorage.getItem('umami.disabled') truthy) or
+        --          current_hostname is not in allowed_domains.
+        --        - Returns suppress_duplicate whenever an automatic pageview's
+        --          sanitized pathname equals last_tracked_pathname on the
+        --          current document load, preventing Datastar updates or
+        --          in-place history.pushState/replaceState calls from firing
+        --          spurious duplicate pageviews.
+        --        - Returns send for the initial pageview on an allowed host
+        --          and whenever the sanitized pathname genuinely changes.
+        --        - Named custom events carrying an explicit non-blank event
+        --          name bypass pageview deduplication while still receiving
+        --          full URL and same-origin referrer sanitization.
+        --   2. Blocker & outage resilience: when the analytics script or
+        --      collector is blocked by browser privacy extensions or
+        --      unreachable, pages continue rendering and functioning cleanly
+        --      with zero uncaught errors.
 }
 
 -- Status probe
@@ -469,6 +627,12 @@ surface BrowserAuthentication {
         -- /auth/* and /account responses emit explicit noindex directives
         -- (X-Robots-Tag: noindex, nofollow and <meta name="robots">) so
         -- authentication and account pages stay out of search engine indexes.
+        -- Participating HTML pages (/, /auth/sign-in, /auth/otp/verify,
+        -- /account, and /auth/account-deleted, excluding
+        -- /auth/oauth/google/local) include optional cookieless web analytics
+        -- strictly when configured per CookielessWebAnalytics, while /account
+        -- renders zero cookie consent banners and zero in-app analytics
+        -- opt-out controls.
 }
 
 config {

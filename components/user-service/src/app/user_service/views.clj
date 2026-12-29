@@ -1,6 +1,7 @@
 (ns app.user-service.views
   (:require [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [app.analytics.interface :as analytics])
   (:import [java.net URLEncoder]
            [java.nio.charset StandardCharsets]
            [java.security MessageDigest]))
@@ -104,18 +105,20 @@
    "sb-modal.account-modal::part(panel) { inline-size: min(32rem, 100vw - 2rem); }"
    ".modal-footer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap; }"))
 
-(defn- page-shell [{:keys [title description noindex? head-extra body]}]
-  (str "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-       (when noindex? "<meta name=\"robots\" content=\"noindex, nofollow\">")
-       "<title>" (escape-html title) "</title>"
-       (when (seq description)
-         (str "<meta name=\"description\" content=\"" (escape-html description) "\">"))
-       "<style>" auth-css "</style>"
-       (or head-extra "")
-       "</head><body><div class=\"auth-shell\">"
-       body
-       "</div></body></html>"))
+(defn- page-shell [{:keys [title description noindex? ui-asset-root head-extra analytics-provider body]}]
+  (let [asset-root (or ui-asset-root "/assets")]
+    (str "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+         (when noindex? "<meta name=\"robots\" content=\"noindex, nofollow\">")
+         "<title>" (escape-html title) "</title>"
+         (when (seq description)
+           (str "<meta name=\"description\" content=\"" (escape-html description) "\">"))
+         "<style>" auth-css "</style>"
+         (or head-extra "")
+         (or (analytics/head-html analytics-provider asset-root) "")
+         "</head><body><div class=\"auth-shell\">"
+         body
+         "</div></body></html>")))
 
 (defn- nav-bar [{:keys [active email]}]
   (str "<nav class=\"app-topbar\" aria-label=\"Primary navigation\">"
@@ -148,11 +151,13 @@
 
 (defn home-page
   "Render the Grain Starter landing page for both signed-out visitors and authenticated users."
-  [{:keys [email]}]
+  [{:keys [email ui-asset-root analytics-provider]}]
   (page-shell
    {:title brand-name
     :description "Grain Starter web application."
     :noindex? false
+    :ui-asset-root ui-asset-root
+    :analytics-provider analytics-provider
     :body
     (str (nav-bar {:active :home :email email})
          "<main class=\"account-card\" id=\"home-page\">"
@@ -174,12 +179,14 @@
 
 (defn sign-in-page
   "Render the native in-app sign-in page offering Google OAuth and Email 6-digit OTP."
-  [{:keys [return-to error notice email ui-asset-root turnstile-site-key support-email]}]
+  [{:keys [return-to error notice email ui-asset-root turnstile-site-key support-email analytics-provider]}]
   (let [target (or return-to "/")
         asset-root (or ui-asset-root "/assets")]
     (page-shell
      {:title (str "Sign in — " brand-name)
       :noindex? true
+      :ui-asset-root asset-root
+      :analytics-provider analytics-provider
       :head-extra (str "<script defer src=\"" (escape-html (versioned-asset-path asset-root "auth-sign-in.js")) "\"></script>"
                        (or (turnstile-head-script turnstile-site-key) ""))
       :description "Sign in or create an account with Google or a 6-digit email code."
@@ -217,11 +224,13 @@
 
 (defn verify-otp-page
   "Render the in-tab 6-digit Email OTP verification screen."
-  [{:keys [email return-to error notice dev-code turnstile-site-key support-email]}]
+  [{:keys [email return-to error notice dev-code ui-asset-root turnstile-site-key support-email analytics-provider]}]
   (let [target (or return-to "/")]
     (page-shell
      {:title (str "Enter 6-digit code — " brand-name)
       :noindex? true
+      :ui-asset-root ui-asset-root
+      :analytics-provider analytics-provider
       :head-extra (turnstile-head-script turnstile-site-key)
       :description "Enter your 6-digit email verification code to complete sign-in."
       :body
@@ -292,11 +301,13 @@
 
 (defn account-page
   "Render the authenticated user's account settings page with sign-out and confirmed self-serve account deletion."
-  [{:keys [email error ui-asset-root support-email]}]
+  [{:keys [email error ui-asset-root support-email analytics-provider]}]
   (let [asset-root (or ui-asset-root "/assets")]
     (page-shell
      {:title (str "Account — " brand-name)
       :noindex? true
+      :ui-asset-root asset-root
+      :analytics-provider analytics-provider
       :description "Manage your account, active sessions, and account deletion settings."
       :head-extra
       (str "<script type=\"module\" src=\"" (escape-html asset-root) "/datastar-rocket-1.0.5.js\"></script>"
@@ -345,10 +356,12 @@
 (defn account-deleted-page
   "Render the confirmation page shown immediately after self-serve account deletion."
   ([] (account-deleted-page {}))
-  ([{:keys [support-email]}]
+  ([{:keys [ui-asset-root support-email analytics-provider]}]
    (page-shell
     {:title (str "Account deleted — " brand-name)
      :noindex? true
+     :ui-asset-root ui-asset-root
+     :analytics-provider analytics-provider
      :description "Your account has been permanently deleted."
      :body
      (str (nav-bar {:active :sign-in})

@@ -1,0 +1,3 @@
+{:paths ["src" "resources"]
+ :deps {poly/analytics {:local/root "../analytics"}}
+ :aliases {:test {:extra-paths ["test"]}}}

@@ -17,6 +17,11 @@
  :turnstile/site-key nil
  :turnstile/secret-key nil
  :turnstile/verify-url "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+ :analytics/provider nil
+ :analytics/umami-website-id nil
+ :analytics/umami-script-url "https://cloud.umami.is/script.js"
+ :analytics/umami-domains nil
+ :analytics/umami-host-url nil
  :ui/asset-root "/assets"
  :webserver/http-host "127.0.0.1"
  :webserver/http-port 8080

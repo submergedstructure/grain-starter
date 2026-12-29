@@ -24,6 +24,8 @@
             [io.pedestal.http.route :as route]
             [io.pedestal.interceptor :as interceptor]
             [nrepl.server :as nrepl]
+            [app.analytics.interface :as analytics]
+            [app.analytics-umami.interface :as analytics-umami]
             [app.status-service.interface]
             [app.ui-agent.interface :as agent]
             [app.ui-agent-sdk.interface :as sdk]
@@ -136,7 +138,23 @@
                request-context))}))
 
 (defmethod ig/init-key ::http [_ {:keys [context host port ui-asset-root agent-adapter]}]
-  (let [routes (set/union
+  (let [analytics-provider (:analytics/provider context)
+        analytics-script-origins (when (analytics/configured? analytics-provider)
+                                   (analytics/csp-script-origins analytics-provider))
+        analytics-connect-origins (when (analytics/configured? analytics-provider)
+                                    (analytics/csp-connect-origins analytics-provider))
+        analytics-head (when (analytics/configured? analytics-provider)
+                         (analytics/head-elements analytics-provider ui-asset-root))
+        csp-settings (cond-> {:default-src "'self'"
+                              :object-src "'none'"
+                              :base-uri "'self'"
+                              :script-src (str/join " " (concat ["'self'" "'unsafe-eval'" "https://challenges.cloudflare.com"]
+                                                                analytics-script-origins))
+                              :frame-src "'self' https://challenges.cloudflare.com"
+                              :style-src "'self' 'unsafe-inline'"}
+                       (seq analytics-connect-origins)
+                       (assoc :connect-src (str/join " " (cons "'self'" analytics-connect-origins))))
+        routes (set/union
                 (auth-http/with-session
                  context
                  (set/union (auth-http/routes context)
@@ -145,13 +163,14 @@
                             (datastar/routes context {}
                               {:datastar/shim-opts
                                {:datastar-url (str ui-asset-root "/datastar-rocket-1.0.5.js")
-                                :head (list [:script {:type "module"
-                                                      :src (str ui-asset-root "/starbase-modal-95880e351cf3.js")}]
-                                            [:script {:type "module"
-                                                      :src (str ui-asset-root "/starbase-details-944a4431231b.js")}]
-                                            [:script {:type "module"
-                                                      :src (str ui-asset-root "/starbase-toggle-3ac44fbb4e28.js")}]
-                                            (agent/page-head (or agent-adapter sdk/adapter) ui-asset-root))}})
+                                :head (concat (list [:script {:type "module"
+                                                              :src (str ui-asset-root "/starbase-modal-95880e351cf3.js")}]
+                                                    [:script {:type "module"
+                                                              :src (str ui-asset-root "/starbase-details-944a4431231b.js")}]
+                                                    [:script {:type "module"
+                                                              :src (str ui-asset-root "/starbase-toggle-3ac44fbb4e28.js")}]
+                                                    (agent/page-head (or agent-adapter sdk/adapter) ui-asset-root))
+                                              analytics-head)}})
                             #{["/actions" :post [(datastar/action-handler context {})] :route-name ::actions]}))
                 #{["/healthcheck" :get
                    (fn [_]
@@ -171,11 +190,7 @@
                          ::http/port port
                          ::http/join? false
                          ::http/resource-path "web-api/public"
-                         ::http/secure-headers {:content-security-policy-settings
-                                                {:default-src "'self'" :object-src "'none'" :base-uri "'self'"
-                                                 :script-src "'self' 'unsafe-eval' https://challenges.cloudflare.com"
-                                                 :frame-src "'self' https://challenges.cloudflare.com"
-                                                 :style-src "'self' 'unsafe-inline'"}}
+                         ::http/secure-headers {:content-security-policy-settings csp-settings}
                          ::http/routes (route/expand-routes routes)}
                         http/default-interceptors
                         (update ::http/interceptors #(into [(edge-cache-headers ui-asset-root)] %)))]
@@ -196,8 +211,15 @@
                :username (:event-store-conn/username settings)
                :password (:event-store-conn/password settings)}))
 
+(defn- configured-analytics-provider [settings]
+  (let [raw (:analytics/provider settings)]
+    (if (analytics/provider? raw)
+      raw
+      (analytics-umami/provider settings))))
+
 (defn- configuration [{:keys [nrepl-port] :as settings}]
-  (let [tenant-id (java.util.UUID/fromString (str (:tenant-id settings)))]
+  (let [tenant-id (java.util.UUID/fromString (str (:tenant-id settings)))
+        analytics-provider (configured-analytics-provider settings)]
     (when (= control/control-plane-tenant-id tenant-id)
       (throw (ex-info "Application tenant ID is reserved by the Grain control plane" {})))
     (cond-> {::pubsub {:type :core-async :topic-fn :event/type}
@@ -209,6 +231,7 @@
                               {:tenant-id tenant-id :event-store (ig/ref ::event-store)
                                :cache (ig/ref ::cache) :event-pubsub (ig/ref ::pubsub)
                                :event-tailer (ig/ref ::tailer)
+                               :analytics/provider analytics-provider
                                :auth/signup-limiter (users/new-signup-limiter)})
              ::control-plane {:context (ig/ref ::context)}
              ::periodic {:context (ig/ref ::context)}

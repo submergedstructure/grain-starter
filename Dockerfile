@@ -12,6 +12,8 @@ WORKDIR /workspace
 COPY deps.edn workspace.edn ./
 COPY projects/app/deps.edn projects/app/deps.edn
 COPY bases/web-api/deps.edn bases/web-api/deps.edn
+COPY components/analytics/deps.edn components/analytics/deps.edn
+COPY components/analytics-umami/deps.edn components/analytics-umami/deps.edn
 COPY components/auth-provider/deps.edn components/auth-provider/deps.edn
 COPY components/auth-provider-local/deps.edn components/auth-provider-local/deps.edn
 COPY components/auth-provider-stytch/deps.edn components/auth-provider-stytch/deps.edn
