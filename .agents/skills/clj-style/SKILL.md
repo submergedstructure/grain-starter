@@ -75,6 +75,9 @@ Check every touched `.clj`, `.cljc`, and `.cljs` file against these repository i
 7. **ClojureScript (`shadow-cljs`) & release bundle freshness:**
    - Keep application-owned browser scripts in `.cljs` under `src/app/<component>/client/` rather than raw `.js`.
    - Whenever any `.cljs` file is modified, verify that `npm run cljs:release` has been run so the compiled assets under `resources/web-api/public/assets/` match the edited `.cljs` sources.
+8. **Prefer well-used Clojure/CLJS libraries over raw Java/JS interop (`scripts/lint_clojure_libraries.bb`):**
+   - Flag new `:import` forms (or qualified Java calls) for commonly reinvented domains (HTTP clients, URL codecs, hashing/HMAC/Base64/CSPRNG, stub HTTP servers) and raw `js/*` / npm dependencies when a mature JVM Clojure or ClojureScript library fits cleanly per [`clojure-libraries`](../clojure-libraries/SKILL.md).
+   - Reject `babashka/*` dependencies in JVM `deps.edn` files (Babashka libraries belong in `scripts/*.bb` tooling only).
 
 ---
 
@@ -90,3 +93,4 @@ Organize review feedback by priority with exact `path:line` citations:
 - Use [`clj-nrepl`](../clj-nrepl/SKILL.md) to try proposed fixes interactively in the JVM or `shadow-cljs` REPL before editing files, then finish with cold Polylith tests.
 - Use [`clj-refactor`](../clj-refactor/SKILL.md) when review reveals mixed mechanism and policy or misplaced logic across Polylith or Grain boundaries.
 - Use [`clj-lsp`](../clj-lsp/SKILL.md) to inspect callers/references, check diagnostics, clean namespaces, and execute safe cross-file renames without introducing `declare`.
+- Use [`clojure-libraries`](../clojure-libraries/SKILL.md) whenever a diff introduces new `:import` forms, dependencies, or raw JS/npm interop that a well-used Clojure or ClojureScript library should handle instead.

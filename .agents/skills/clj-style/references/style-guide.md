@@ -14,6 +14,7 @@ This reference defines idiomatic Clojure and ClojureScript style (`.clj`, `.cljc
 - **Never use `requiring-resolve`** (`scripts/lint_explicit_dependencies.bb`). Declare real namespace dependencies explicitly so Polylith (`clojure -M:poly check`) and `clj-kondo` can verify the dependency graph.
 - **Never use `declare`** (`scripts/lint_no_declare.bb`). Order helper functions bottom-up before their callers. When mutual recursion or callbacks are genuinely needed, use local `letfn`, self-recursion (`recur`), or pass functions explicitly as parameters.
 - Cross Polylith brick boundaries exclusively through the target brick's public `interface` namespace (`app.<brick>.interface` or `app.<brick>.interface.schemas`). Keep interfaces thin—forwarding vars and schema declarations rather than business logic.
+- **Prefer well-used Clojure/CLJS libraries over raw `:import` / `js/*` interop:** Before adding `:import` forms or raw JS/npm dependencies, consult [`clojure-libraries`](../../clojure-libraries/SKILL.md). Never add Babashka scripting libraries (`babashka/*`, `org.babashka/*`) to JVM `deps.edn` files (`scripts/lint_clojure_libraries.bb`).
 
 ---
 
@@ -93,4 +94,4 @@ Enforced by `AGENTS.md`, `scripts/lint_logic_files.bb`, `scripts/lint_grain_logi
   clj-kondo --lint bases components projects development
   clojure -M:poly test :all
   ```
-- Pair style review with [`clj-nrepl`](../../clj-nrepl/SKILL.md) (REPL verification), [`clj-refactor`](../../clj-refactor/SKILL.md) (mechanism/policy separation), and [`clj-lsp`](../../clj-lsp/SKILL.md) (structural diagnostics and safe refactors).
+- Pair style review with [`clj-nrepl`](../../clj-nrepl/SKILL.md) (REPL verification), [`clj-refactor`](../../clj-refactor/SKILL.md) (mechanism/policy separation), [`clj-lsp`](../../clj-lsp/SKILL.md) (structural diagnostics and safe refactors), and [`clojure-libraries`](../../clojure-libraries/SKILL.md) (Clojure/CLJS library selection over raw Java/JS interop).

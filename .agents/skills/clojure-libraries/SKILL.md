@@ -3,9 +3,10 @@ name: clojure-libraries
 description: >-
   Discover, evaluate, and select well-used JVM Clojure (.clj/.cljc) and
   ClojureScript (.cljs/.cljc) libraries instead of reaching for raw Java or
-  JavaScript interop. Use before adding a dependency, replacing Java/JS imports,
-  or choosing a library for HTTP, crypto, codecs, URIs, time, files, schemas,
-  async, UI, or tests.
+  JavaScript interop. Trigger before writing ANY :import form in .clj/.cljc,
+  before reaching for js/* or npm packages in .cljs, or whenever adding a
+  dependency for HTTP, crypto, codecs, URIs, time, files, schemas, async, UI,
+  or tests.
 ---
 
 # Clojure & ClojureScript Library Discovery and Selection
@@ -21,6 +22,7 @@ Prefer well-used, actively maintained **Clojure** and **ClojureScript** librarie
    - Keep Grain package versions pinned together in `bases/web-api/deps.edn`.
    - Put ClojureScript-only dependencies under the `:cljs` `:extra-deps` alias in root `deps.edn` (referenced by `shadow-cljs.edn`); put `.cljc` dependencies in both the owning brick's `deps.edn` and `:cljs` if compiled to JS.
    - Respect repository standards that intentionally target host APIs (e.g., `java.util.logging` in JVM code, vendored Starbase components for UI widgets).
+   - `./scripts/lint.sh` (`scripts/lint_clojure_libraries.bb`) enforces this policy by rejecting new `:import` / qualified calls to commonly reinvented Java HTTP/codec/crypto/stub-server classes and banning `babashka/*` dependencies in JVM `deps.edn` files.
 2. **Strict host separation:**
    - **JVM Clojure (`.clj`):** Choose **JVM-native Clojure libraries**. Do **not** pull Babashka scripting libraries (`babashka/fs`, `babashka/http-client`, `babashka/process`) into JVM application bricks; reserve those for `scripts/*.bb` Babashka tooling.
    - **ClojureScript (`.cljs`):** Choose **well-used ClojureScript or `.cljc` libraries** (or built-in Google Closure `goog.*` modules) before reaching for raw `js/*` interop or npm packages.

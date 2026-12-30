@@ -24,4 +24,5 @@ scripts/lint_no_any_schemas.bb
 scripts/lint_service_components.bb
 scripts/lint_event_modeling.bb
 scripts/lint_no_debug_prints.bb
+scripts/lint_clojure_libraries.bb
 LINTS
