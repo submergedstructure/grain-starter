@@ -27,4 +27,4 @@ Consumers read `:id` and `:name` directly from the event. The store assigns
 
 Keep the event type stable and test payload changes against previously stored
 events. Match the event’s `:schema` in the service’s Event Model. Omit `:history`
-for complete history. [Bounded history](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/event-definitions-and-retention.md)
+for complete history. [Bounded history](https://github.com/jamiepratt/grain/blob/f16307eec09f4216b3affbc309db91186df323ba/docs/event-definitions-and-retention.md)

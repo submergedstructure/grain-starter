@@ -17,4 +17,4 @@ in `:command-result/events` and caller-facing data in `:command/result`.
 When concurrent commands could both pass admission, include a `:command-result/cas`
 guard on the append. Select the event types and tags that determine the invariant.
 Check the supplied events with a pure `:predicate-fn` using `reduce`. A false
-predicate produces a conflict. [Command example](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/core-concepts.md#commands-write-side)
+predicate produces a conflict. [Command example](https://github.com/jamiepratt/grain/blob/f16307eec09f4216b3affbc309db91186df323ba/docs/core-concepts.md#commands-write-side)

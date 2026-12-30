@@ -3,31 +3,31 @@
         integrant/integrant {:mvn/version "0.13.1"}
         nrepl/nrepl {:mvn/version "1.5.1"}
         obneyai/grain-core-v2
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-core-v2"}
         obneyai/grain-event-store-sqlite-v3
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-event-store-sqlite-v3"}
         obneyai/grain-event-store-postgres-v3
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-event-store-postgres-v3"}
         obneyai/grain-event-model
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-event-model"}
         obneyai/grain-control-plane
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-control-plane"}
         obneyai/grain-datastar
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-datastar"}
         obneyai/grain-code-agent-tools
-        {:git/url "https://github.com/ObneyAI/grain.git"
-         :git/sha "d07dc59e61878fadb65a11145b6cd39798713b18"
+        {:git/url "https://github.com/jamiepratt/grain.git"
+         :git/sha "f16307eec09f4216b3affbc309db91186df323ba"
          :deps/root "projects/grain-code-agent-tools"}}
  :aliases {:test {:extra-paths ["test"]}}}

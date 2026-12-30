@@ -17,4 +17,4 @@ to skip it. Delegate follow-up work to a [processor](../grain-todo-processor/SKI
 Each node runs its own schedule. If only one trigger may fire per business period,
 derive that period from the tick and guard the append with `:result/cas`. Interval
 ticks start at node startup and can differ across nodes. Restart the triggers
-after schedule changes. [Periodic task example](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/core-concepts.md#periodic-tasks)
+after schedule changes. [Periodic task example](https://github.com/jamiepratt/grain/blob/f16307eec09f4216b3affbc309db91186df323ba/docs/core-concepts.md#periodic-tasks)

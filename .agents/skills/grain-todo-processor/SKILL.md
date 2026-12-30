@@ -22,4 +22,4 @@ according to which failure the operation can tolerate.
 
 A new processor can replay historical triggers. To start after a known event,
 initialize its checkpoint per tenant before any node polls that processor.
-[Checkpoint initialization](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/core-concepts.md#start-a-new-processor-after-a-known-event)
+[Checkpoint initialization](https://github.com/jamiepratt/grain/blob/f16307eec09f4216b3affbc309db91186df323ba/docs/core-concepts.md#start-a-new-processor-after-a-known-event)

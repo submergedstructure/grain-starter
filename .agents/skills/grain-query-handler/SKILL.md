@@ -13,8 +13,10 @@ or a Cognitect anomaly. For HTTP access, supply an `:authorized?` predicate
 that checks access to the requested data.
 
 For a routed Datastar page, declare `:datastar/path` and return the compiled
-[view](../grain-view/SKILL.md) under `:datastar/hiccup`. For live updates,
+[view](../grain-view/SKILL.md) under `:datastar/hiccup`. Set `:datastar/stream? false`
+(with `:datastar/initial-render :html`) when a page should render once without
+SSE stream routes. For live updates,
 declare every model the view reads in `:grain/read-models` as `{model-name version}`
 and wire `:event-pubsub`. For a composed `rmp/query`, `(rmp/query-models definition)`
 provides that map. Rebuild generated routes after changing route metadata.
-[Event subscriptions](https://github.com/ObneyAI/grain/blob/d07dc59e61878fadb65a11145b6cd39798713b18/docs/datastar.md#event-subscription-filters)
+[Event subscriptions](https://github.com/jamiepratt/grain/blob/f16307eec09f4216b3affbc309db91186df323ba/docs/datastar.md#event-subscription-filters)
